@@ -1,0 +1,56 @@
+name: Check model 3.1 and recover the December 14 collection
+on:
+  push:
+    branches: [check-thesis-31]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.lock pytest
+      - run: python -m pytest -q
+      - run: node --test tests/test_search_ui.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: refresh-diagnostics-49269142109
+          path: .refresh-work/original
+          github-token: ${{ github.token }}
+          run-id: 49269142109
+      - name: Replay the original collection at its actual time
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          from datetime import datetime
+          from refresh_recommendations import prepare_snapshot, atomic_write
+          from recommendations import DATA_DIR
+          p = Path('.refresh-work/original')
+          status = json.loads((p/'refresh-status.json').read_text())
+          reports = json.loads((p/'reports.json').read_text())
+          old = json.loads((DATA_DIR/'history/20261207T043454-2109.json').read_text())
+          stamp = datetime.fromisoformat(status['finished_at'])
+          assert not status.get('stop_reason')
+          assert status['universe'] == json.loads(Path('universe.json').read_text())
+          snapshot = prepare_snapshot(reports, status['universe'], old, stamp)
+          snapshot['source_run'] = '49269142109'
+          print({k:snapshot[k] for k in ['id','fetched_count','complete_count','archived_eps_count','opportunity_count']})
+          assert snapshot['id'] == '20261214T111533-4806'
+          assert snapshot['complete_count'] == 102 and len(snapshot['recommendations']) == 9
+          assert snapshot['archived_eps_count'] == 102
+          atomic_write(DATA_DIR/'history'/(snapshot['id']+'.json'), snapshot)
+          atomic_write(DATA_DIR/'recommendations.json', snapshot)
+          PY
+          python -m pytest -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/history/20261214T111533-4806.json data/recommendations.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Recover matching annual EPS for the December 14 research snapshot"
+          git push origin HEAD:check-thesis-31

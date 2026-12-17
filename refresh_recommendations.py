@@ -10,7 +10,8 @@ import sys
 import tempfile
 import time
 from recommendations import DATA_DIR, load_snapshot
-from scoring import MODEL_VERSION, evaluate, age_days
+from scoring import MODEL_VERSION, evaluate, age_days, score_text, utcnow
+from financials import reuse_filed_eps
 
 UNIVERSE = Path(__file__).parent / "universe.json"
 
@@ -35,8 +36,8 @@ def publish(reports, universe, previous=None, now=None):
             old_factors = {e['factor']: e for e in prior['score_evidence']}
             for e in r['score_evidence']:
                 was = old_factors.get(e['factor'], {}).get('score')
-                if was != e['score']:
-                    changes.append(f"{e['factor']}: {was} → {e['score']} points")
+                if score_text(was) != score_text(e['score']):
+                    changes.append(f"{e['factor']}: {score_text(was)} → {score_text(e['score'])} points")
         rankings.append({'symbol':r['symbol'], 'name':r['name'], 'rank':rank,
                          'quality':r['business_quality'], 'opportunity':r['opportunity'],
                          'combined':r['decision']['combined'], 'sector':r['sector'],
@@ -45,7 +46,7 @@ def publish(reports, universe, previous=None, now=None):
                          'partial':not r['eligible_data'],
                          'why':' '.join(r['why_like'][:2]), 'risk':r['risks'][0],
                          'change':'New in this model' if before is None else f"Rank change: {before['rank'] - rank:+d}",
-                         'reasons':changes or ['First model 3.0 snapshot.' if before is None else 'No factor-score changes.']})
+                         'reasons':changes or ['First snapshot for this model.' if before is None else 'No factor-score changes.']})
     selected = [r for r in rankings if r['screen_match']]
     removed = []
     for item in (previous or {}).get('recommendations', []):
@@ -160,13 +161,27 @@ def collect_reports(universe, fetcher, *, attempts=2, delay=2, retry_delay=30,
     return reports, status
 
 
+def prepare_snapshot(reports, universe, previous=None, now=None):
+    """Use one as-of date for coverage checks, comparison groups and publication."""
+    now = now or utcnow()
+    if set(reports).difference(universe) or any(r.get('symbol') != sym for sym, r in reports.items()):
+        raise ValueError("Reports must match their universe and ticker.")
+    prior = (previous or {}).get('reports', {})
+    for symbol, report in reports.items():
+        reuse_filed_eps(report, prior.get(symbol), now)
+    for report in reports.values():
+        evaluate(report, now=now, peers=reports)
+    snapshot = publish(reports, universe, previous, now=now)
+    snapshot['archived_eps_count'] = sum(bool(r.get('eps_source_at')) for r in reports.values())
+    return snapshot
+
+
 def finish_refresh(reports, universe, status, data_dir, previous=None):
     """Commit a complete snapshot only after all collection checks pass."""
     try:
         if status.get("stop_reason"):
             raise ValueError(status["stop_reason"])
-        reports = {symbol: evaluate(r, peers=reports) for symbol, r in reports.items()}
-        snapshot = publish(reports, universe, previous)
+        snapshot = prepare_snapshot(reports, universe, previous)
     except ValueError as exc:
         status.update(state="failed", reason=str(exc))
         return None

@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 import yfinance as yf
 from flask import Flask, render_template, request, jsonify
-from scoring import evaluate, utcnow, QUALITY, OPPORTUNITY
+from scoring import evaluate, utcnow, QUALITY, OPPORTUNITY, MODEL_VERSION, score_text, score_component
 from recommendations import load_snapshot, saved_report, page_data, is_stale
 from company_lookup import company_catalog, matching_companies, resolve_company
 from financials import extract_annual
@@ -41,8 +41,11 @@ if production:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 app.register_blueprint(submissions_bp)
 
-APP_VERSION = "1.3.1"
-LAST_REVIEWED = "October 28, 2026"
+app.add_template_filter(score_text, "score_text")
+app.jinja_env.globals["current_model"] = MODEL_VERSION
+
+APP_VERSION = "1.4.0"
+LAST_REVIEWED = "December 16, 2026"
 REPORT_CACHE_TTL_SECONDS = 300
 REPORT_CACHE: dict[str, tuple[float, dict]] = {}
 SUGGESTION_CACHE: dict[str, tuple[float, list[dict]]] = {}
@@ -498,7 +501,7 @@ def suggest():
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok", "version": APP_VERSION})
+    return jsonify({"status": "ok", "version": APP_VERSION, "model_version": MODEL_VERSION})
 
 
 @app.route("/data-status")
@@ -509,6 +512,7 @@ def data_status():
     stale = is_stale(snapshot)
     return jsonify({"status": "stale" if stale else "ready", "version": APP_VERSION,
                     "snapshot_id": snapshot["id"], "generated_at": snapshot["generated_at"],
+                    "archived_eps_count": snapshot.get("archived_eps_count", 0),
                     "universe_count": snapshot["universe_count"],
                     "fetched_count": snapshot["fetched_count"],
                     "complete_count": snapshot["complete_count"],
@@ -533,7 +537,10 @@ def company_sources(symbol):
 
 @app.route("/methodology")
 def methodology():
-    return render_template("methodology.html", last_reviewed=LAST_REVIEWED, quality=QUALITY, opportunity=OPPORTUNITY)
+    name, _, weight, bounds = next(row for row in QUALITY if row[1] == 'eps_cagr_pct')
+    examples = [(x, score_component(name, x, weight, bounds)) for x in (14.9, 15, 15.1, 25, 29)]
+    return render_template("methodology.html", last_reviewed=LAST_REVIEWED, quality=QUALITY,
+                           opportunity=OPPORTUNITY, growth_examples=examples)
 
 
 @app.route("/disclosures")

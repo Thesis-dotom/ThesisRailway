@@ -104,7 +104,8 @@
           </div>
 
           <p class="data-warning">{{ report.data_warning }}</p>
-          {% if report.legacy_model %}<p class="data-warning">Historical model {{ report.model_version }}. These scores use the earlier methodology and are not directly comparable with model 3.0.</p>{% endif %}
+          {% if report.eps_source_at %}<p class="data-warning">Diluted EPS comes from the {{ report.eps_source_at|date_label }} download. Seven statement fields matched in all three fiscal years. <a href="/methodology#eps">How this works</a></p>{% endif %}
+          {% if report.legacy_model %}<p class="data-warning">Historical model {{ report.model_version }}. These scores use the earlier methodology and are not directly comparable with model {{ current_model }}.</p>{% endif %}
           <p class="review-stamp">Retrieved: {{ report.retrieved_at|date_label }} · Price history through: {{ report.market_data_as_of|date_label }}<br>
           Annual financial period: {{ report.financial_period_end or "Unavailable" }} · Cash-flow period: {{ report.cashflow_period_end or "Unavailable" }}<br>
           Editorial review: none — automated quantitative screen.</p><p class="source-summary">Data provider: Yahoo Finance via yfinance. Filing links are verification resources; filings are not parsed by this model. <a href="{{ url_for('company_sources', symbol=report.symbol, snapshot=report.snapshot_id|default(none)) }}">Review sources for this report</a>.</p>
@@ -122,12 +123,12 @@
           <div class="rating-grid">
             <div class="rating-card">
               <span>Business Quality Rating</span>
-              <div class="rating-number">{{ report.business_quality if report.business_quality is not none else "—" }}/100</div>
+              <div class="rating-number">{{ report.business_quality|score_text }}/100</div>
               <div class="label">{{ report.business_label }}</div>
             </div>
             <div class="rating-card">
               <span>Opportunity Rating</span>
-              <div class="rating-number">{{ report.opportunity if report.opportunity is not none else "—" }}/100</div>
+              <div class="rating-number">{{ report.opportunity|score_text }}/100</div>
               <div class="label">{{ report.opportunity_label }}</div>
             </div>
           </div>
@@ -140,7 +141,7 @@
             </div>
             <div class="combined-score">
               <span>Combined Score</span>
-              <strong>{{ report.decision.combined if report.decision.combined is not none else "—" }}/200</strong>
+              <strong>{{ report.decision.combined|score_text }}/200</strong>
             </div>
           </section>
 
@@ -166,7 +167,7 @@
           <div><h4>Opportunity</h4><ul>{% for item in report.opportunity_missing %}<li>{{ item }}</li>{% else %}<li>All required inputs available.</li>{% endfor %}</ul></div>
           </div></section>{% endif %}
           {% endif %}
-          <details class="panel context-note"><summary>Market and analyst context — not scored in model 3.0</summary><p>Analyst targets are third-party estimates. These figures do not add or subtract points in the current model.</p><div class="metrics-grid">
+          <details class="panel context-note"><summary>Market and analyst context — not scored in model {{ current_model }}</summary><p>Analyst targets are third-party estimates. These figures do not add or subtract points in the current model.</p><div class="metrics-grid">
           <div><span>Market capitalization · {{ report.currency }}</span><strong>{{ report.market_cap|fmt_money(report.currency) }}</strong></div>
           <div><span>Trailing P/E</span><strong>{{ report.trailing_pe|fmt_num }}</strong></div>
           <div><span>Forward P/E</span><strong>{{ report.forward_pe|fmt_num }}</strong></div>
@@ -181,7 +182,7 @@
               {% for name, score, max_score in report.business_breakdown %}
                 <div class="score-row">
                   <span>{{ name }}</span>
-                  <strong>{{ score|round(1) if score is not none else "—" }}/{{ max_score }}</strong>
+                  <strong>{{ score|score_text }}/{{ max_score }}</strong>
                   <div class="bar"><div class="fill" style="width: {{ ((score or 0) / max_score * 100)|round }}%"></div></div>
                 </div>
               {% endfor %}
@@ -192,7 +193,7 @@
               {% for name, score, max_score in report.opportunity_breakdown %}
                 <div class="score-row">
                   <span>{{ name }}</span>
-                  <strong>{{ score|round(1) if score is not none else "—" }}/{{ max_score }}</strong>
+                  <strong>{{ score|score_text }}/{{ max_score }}</strong>
                   <div class="bar"><div class="fill" style="width: {{ ((score or 0) / max_score * 100)|round }}%"></div></div>
                 </div>
               {% endfor %}
@@ -228,7 +229,7 @@
 
           <section class="report-section"><h3>Score evidence</h3><div class="table-scroll"><table>
 <thead><tr><th>Factor</th><th>Input</th><th>Points</th><th>Comparison and rule</th></tr></thead><tbody>
-{% for e in report.score_evidence %}<tr><td>{{ e.factor }}</td><td>{{ e.input|fmt_num }}</td><td>{{ e.score|fmt_num if e.score is not none else "Unscored" }} / {{ e.maximum }}</td><td>
+{% for e in report.score_evidence %}<tr><td>{{ e.factor }}</td><td>{{ e.input|fmt_num }}</td><td>{{ e.score|score_text if e.score is not none else "Unscored" }} / {{ e.maximum }}</td><td>
 {% if e.peer %}<details class="peer-detail"><summary>{{ e.peer.basis|title }}: {{ e.peer.group }} · {{ e.peer.count }} peers · median {{ e.peer.median|fmt_num }}%</summary><p>As of {{ e.peer.as_of|date_label }}. Peer annual periods: {{ e.peer.oldest_period[:10] }} to {{ e.peer.newest_period[:10] }}. This company is excluded from its own reference.</p><p>{{ e.peer.symbols|join(', ') }}</p></details>
 {% elif e.note %}{{ e.note }}{% else %}<a href="/methodology">See scoring rule</a>{% endif %}</td></tr>{% endfor %}</tbody>
 </table></div><p>Growth, margins, returns and yields are percentages; net debt / EBITDA is a multiple. Component points are rounded for display; totals use the underlying precision. <a href="/methodology">Exact scoring rules and limitations</a>.</p></section>
