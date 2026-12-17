@@ -4,8 +4,9 @@
 <section class="container section-stack">
 {% if snapshot %}
 <div class="snapshot-strip"><div><strong>Updated {{ snapshot.generated_at|date_label }}</strong><span>Scheduled weekly on Sunday · Model {{ snapshot.model_version }}</span></div><div><strong>{{ snapshot.complete_count }}/{{ snapshot.universe_count }}</strong><span>companies have both complete scores</span></div><a href="/data-status">Check data status →</a></div>
+{% if snapshot.archived_eps_count %}<p class="data-warning">{{ snapshot.archived_eps_count }} reports use previously downloaded EPS. The original dates appear in each report. <a href="/methodology#eps">See matching rules</a></p>{% endif %}
 {% if stale %}<div class="alert" role="status">Refresh overdue. These are historical research results from the date shown above.</div>{% endif %}
-{% if snapshot.model_version != '3.0' %}<div class="alert">Historical model {{ snapshot.model_version }}. These scores are not comparable with the current model.</div>{% endif %}
+{% if snapshot.model_version != current_model %}<div class="alert">Historical model {{ snapshot.model_version }}. These scores are not comparable with the current model.</div>{% endif %}
 <div class="research-tabs" aria-label="Research views">
 {% for key,label in [('all','All rated companies'),('screen','Screen matches'),('watchlist','Quality watchlist'),('partial','Partial data'),('excluded','Unrated')] %}
 <a class="{% if view==key %}active{% endif %}" {% if view==key %}aria-current="page"{% endif %} href="{{ url_for('top_opportunities',view=key,snapshot=snapshot.id) }}">{{ label }} <span>{{ counts[key] }}</span></a>{% endfor %}

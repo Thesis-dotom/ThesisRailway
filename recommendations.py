@@ -19,9 +19,9 @@ def load_snapshot(version=None):
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or (version is None and data.get('model_version') != MODEL_VERSION):
+    if not isinstance(data, dict) or (version is None and data.get('model_version') not in {'3.0', MODEL_VERSION}):
         return None
-    if data.get('model_version') not in {'2.0',MODEL_VERSION}:
+    if data.get('model_version') not in {'2.0', '3.0', MODEL_VERSION}:
         return None
     return data
 

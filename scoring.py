@@ -1,4 +1,4 @@
-"""Model 3.0: dated financials, independent scores and explicit peer evidence.
+"""Model 3.1: dated financials, independent scores and explicit peer evidence.
 
 Weights and screening thresholds are provisional research rules, not validated
 return forecasts. Analyst targets and momentum are context only.
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import math
 import statistics
 
-MODEL_VERSION = '3.0'
+MODEL_VERSION = '3.1'
 MIN_PEERS = 8
 QUALITY = [
     ('Operating return on capital', 'operating_return_pct', 20, [0, 25]),
@@ -44,6 +44,32 @@ def age_days(value, now=None):
 
 def valid(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def check_rubrics(quality, opportunity):
+    keys = [key for _, key, _, _ in quality + opportunity]
+    if len(set(keys)) != len(keys):
+        raise ValueError('A metric can contribute to only one factor.')
+    for rubric in (quality, opportunity):
+        if sum(weight for _, _, weight, _ in rubric) != 100:
+            raise ValueError('Each rubric must total 100 points.')
+
+
+check_rubrics(QUALITY, OPPORTUNITY)
+
+
+def meets_screen(quality, combined):
+    return valid(quality) and valid(combined) and quality >= 60 and combined >= 150
+
+
+def score_text(value):
+    """Use display precision only after sorting and screening."""
+    if not valid(value):
+        return '—'
+    label = f'{value:.2f}'
+    if float(label) in (60, 70, 80, 90, 150) and float(label) > value:
+        return '<' + label[:-3]
+    return label
 
 
 def linear(value, low, high):
@@ -89,7 +115,7 @@ def score_component(name, value, maximum, bounds, reference=None):
         fraction = linear(value / reference['median'], 0, 2)
     else:
         return None
-    return round(maximum * fraction, 4)
+    return maximum * fraction
 
 
 def evaluate(report, now=None, peers=None):
@@ -111,7 +137,8 @@ def evaluate(report, now=None, peers=None):
             known_nonpositive = (key == 'eps_cagr_pct' and report.get('eps_growth_state') == 'nonpositive_history') or (key == 'net_debt_to_ebitda' and report.get('leverage_state') == 'nonpositive_ebitda')
             if known_nonpositive:
                 score = 0.0
-                note = 'Nonpositive earnings in the measured period; zero points under the stated rule.'
+                note = ('Nonpositive diluted EPS in the measured period. Growth earns zero points.'
+                        if key == 'eps_cagr_pct' else 'Nonpositive EBITDA. Leverage earns zero points.')
             else:
                 score = score_component(name, value, weight, bounds, references.get(key))
             if score is None:
@@ -138,10 +165,10 @@ def evaluate(report, now=None, peers=None):
     q_missing, o_missing = missing_groups
     q_ok = supported and not q_missing
     o_ok = supported and not o_missing
-    q = round(sum(row[1] for row in groups[0]), 1) if q_ok else None
-    o = round(sum(row[1] for row in groups[1]), 1) if o_ok else None
-    combined = round(q + o, 1) if q_ok and o_ok else None
-    screen_match = combined is not None and q >= 60 and combined >= 150
+    q = math.fsum(row[1] for row in groups[0]) if q_ok else None
+    o = math.fsum(row[1] for row in groups[1]) if o_ok else None
+    combined = math.fsum((q, o)) if q_ok and o_ok else None
+    screen_match = meets_screen(q, combined)
     if not supported:
         category, answer, reason = 'excluded', 'Not supported', 'Financial and real-estate businesses need separate models.'
     elif screen_match:

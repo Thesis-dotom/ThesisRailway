@@ -36,8 +36,8 @@ def main():
                     items=[e for e in r['score_evidence'] if e['group']==group]
                     denom=sum(e['maximum']*(multiplier if e['key']==factor['key'] else 1) for e in items)
                     scores[group]=sum(e['score']*(multiplier if e['key']==factor['key'] else 1) for e in items)/denom*100
-                changed.append({'symbol':r['symbol'],'quality':round(scores['quality'],1),
-                                'combined':round(round(scores['quality'],1)+round(scores['opportunity'],1),1)})
+                changed.append({'symbol':r['symbol'],'quality':scores['quality'],
+                                'combined':scores['quality'] + scores['opportunity']})
             changed.sort(key=lambda r:(-r['combined'],-r['quality'],r['symbol']))
             ranks={r['symbol']:i+1 for i,r in enumerate(changed)}
             baseline_screen={r['symbol'] for r in baseline if r['screen_match']}

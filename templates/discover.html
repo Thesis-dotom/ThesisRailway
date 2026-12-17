@@ -14,6 +14,7 @@
 </form>
 {% if not snapshot %}<div class="alert" role="status">Research data is not available yet. Please check back after the next successful refresh.</div>
 {% elif searched %}
+{% if snapshot.archived_eps_count %}<p class="data-warning">{{ snapshot.archived_eps_count }} reports use previously downloaded EPS. The original dates appear in each report. <a href="/methodology#eps">See matching rules</a></p>{% endif %}
 {% if stale %}<div class="alert" role="status">This snapshot is historical. The weekly refresh is overdue.</div>{% endif %}
 <div class="results-heading"><div><p class="eyebrow">Matches your preferences</p><h2>{{ total }} research candidates</h2></div><p class="muted">Data updated {{ snapshot.generated_at|date_label }}</p></div>
 {% include 'partials/company_table.html' %}

@@ -1,7 +1,8 @@
-"""Dated annual inputs. No provider quarterly/TTM ratios enter model 3.0."""
+"""Dated annual inputs. No provider quarterly/TTM ratios enter model 3.1."""
 import math
 import statistics
 import pandas as pd
+from scoring import age_days, valid
 
 
 def number(value):
@@ -101,13 +102,7 @@ def extract_annual(income, cashflow, balance, market_cap, quote_currency, financ
                 result["fcf_positive_years_pct"] = sum(r["free_cash_flow"] > 0 for r in window) / 3 * 100
             if all(r["revenue"] is not None and r["revenue"] > 0 for r in window):
                 result["revenue_cagr_pct"] = ((latest["revenue"] / window[-1]["revenue"]) ** (1 / years) - 1) * 100
-            if all(r["diluted_eps"] is not None for r in window):
-                if all(r["diluted_eps"] > 0 for r in window):
-                    result["eps_cagr_pct"] = ((latest["diluted_eps"] / window[-1]["diluted_eps"]) ** (1 / years) - 1) * 100
-                    result["eps_growth_state"] = "positive_history"
-                else:
-                    result["eps_growth_state"] = "nonpositive_history"
-                    result["metric_notes"].append("EPS was nonpositive in at least one of the three fiscal years; the growth factor earns zero. A loss recovery is not treated as a positive-base CAGR.")
+            _eps_metrics(result, window, years)
     if all(latest[k] is not None for k in ["debt", "cash", "ebitda"]):
         net_debt = latest["debt"] - latest["cash"]
         if latest["ebitda"] > 0:
@@ -127,3 +122,51 @@ def extract_annual(income, cashflow, balance, market_cap, quote_currency, financ
     else:
         result["metric_notes"].append("Financial and quote currencies are unavailable or different; valuation is withheld without an FX conversion.")
     return result
+
+
+def _eps_metrics(result, window, years):
+    if all(r["diluted_eps"] is not None for r in window):
+        if all(r["diluted_eps"] > 0 for r in window):
+            result["eps_cagr_pct"] = ((window[0]["diluted_eps"] / window[-1]["diluted_eps"]) ** (1 / years) - 1) * 100
+            result["eps_growth_state"] = "positive_history"
+        else:
+            result["eps_growth_state"] = "nonpositive_history"
+            result["metric_notes"].append("EPS was nonpositive in at least one of the three fiscal years. The growth factor earns zero. A loss recovery is not treated as a positive-base CAGR.")
+
+
+def reuse_filed_eps(report, prior, now):
+    """Recover a complete EPS series only when the same three statements match."""
+    if not prior or report.get("eps_growth_state") != "missing" or not report.get("quality_window_years"):
+        return False
+    if any(not report.get(k) or report[k] != prior.get(k)
+           for k in ("symbol", "name", "exchange", "financial_currency")):
+        return False
+    observed = prior.get("eps_source_at") or prior.get("retrieved_at")
+    if not 0 <= age_days(observed, now) <= 90:
+        return False
+    current = (report.get("annual_periods") or [])[:3]
+    saved = (prior.get("annual_periods") or [])[:3]
+    if len(current) != 3 or len(saved) != 3:
+        return False
+    fields = ("revenue", "net_income", "operating_income", "equity", "free_cash_flow", "cash", "debt")
+    for row, old in zip(current, saved):
+        if (not row.get("period_end") or row["period_end"] != old.get("period_end")
+                or row.get("diluted_eps") is not None or row.get("diluted_shares") is not None
+                or not valid(old.get("diluted_eps"))):
+            return False
+        if any(not valid(row.get(k)) or not valid(old.get(k)) or row[k] != old[k] for k in fields):
+            return False
+    try:
+        dates = [pd.Timestamp(r["period_end"]) for r in current]
+        gaps = [(a - b).days for a, b in zip(dates, dates[1:])]
+    except (ValueError, TypeError, OverflowError):
+        return False
+    if not all(300 <= gap <= 430 for gap in gaps):
+        return False
+    for row, old in zip(current, saved):
+        row["diluted_eps"] = old["diluted_eps"]
+    report["eps_source_at"] = observed
+    report.setdefault("metric_notes", []).append(
+        f"Annual diluted EPS comes from the {observed[:10]} download. All three periods and seven statement fields matched.")
+    _eps_metrics(report, current, sum(gaps) / 365.25)
+    return True
