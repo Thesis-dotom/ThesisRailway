@@ -1,10 +1,13 @@
-# Thesis 1.5.0
+# Thesis 1.5.2
 
 A Flask company-research website with independent Quality and Opportunity scores, transparent annual evidence, a weekday saved research universe, a preference-based company finder, and private company suggestions.
 
 Run the Flask app to view current data. The existing static preview is an older, offline example. Follow `RAILWAY_MIGRATION.md` for the full upload walkthrough. The website itself is the whole source folder, not the preview file.
 
 ## Evaluations in 1.5
+
+- The saved universe includes 128 companies. Industry-based ratings get an additional sector comparison where coverage allows. The score and rank still use the original group. A change in screen status is flagged. Four-quarter windows older than 120 days get a separate notice.
+- Visitors can enter an exact scenario price and select an earnings decline. Provider rate limits pause new live requests for five minutes per web worker while dated reports remain available.
 
 - Annual Quality still uses three aligned years. Opportunity uses four consecutive quarters when newer and complete, with the most recent cash and debt balances. The fiscal-year fallback is labeled. See `valuation.py`.
 - For valuation yields only, full credit starts at the higher of twice the peer median or the peer 90th percentile. Quality ≥60 and combined ≥150 remain the unrounded thresholds. A 20% stress case and company-specific flags are separate from scoring.
@@ -17,7 +20,7 @@ Run the Flask app to view current data. The existing static preview is an older,
 
 - Model 3.2 uses annual Quality and aligned trailing valuation. Earnings growth appears once; analyst targets and momentum are context only.
 - Dated industry/sector references require at least eight other comparable observations, with the group and tickers shown.
-- The 109-company sample exposes all usable reports, strict screen matches, a Quality watchlist, partial scores and unrated reasons.
+- The 128-company sample exposes all usable reports, strict screen matches, a Quality watchlist, partial scores and unrated reasons.
 - `/discover` filters research candidates by sector, size, priority and minimum Quality.
 - `/suggest-company` saves visitor requests privately. Only a company name is required; the ticker and expandable note are optional. `/admin/login` opens the owner review inbox; PostgreSQL is required in production.
 - A weekday GitHub Actions job collects data, checks coverage, retains the last good snapshot on failure, and commits a successful snapshot for Railway autodeploy.

@@ -21,7 +21,7 @@ from company_lookup import company_catalog, matching_companies, resolve_company
 from financials import extract_annual, reuse_filed_eps
 from market_inputs import quote_time, quarterly_rows
 from eps_data import verify_eps, needs_eps, request_eps
-from research import scenario_matrix, PRICE_CHANGES, STRESSES
+from research import scenario_matrix, PRICE_CHANGES, STRESSES, CUSTOM_CASE
 from scoring import current_quote, age_days
 from valuation import rebuild_inputs
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -49,7 +49,7 @@ app.register_blueprint(submissions_bp)
 app.add_template_filter(score_text, "score_text")
 app.jinja_env.globals["current_model"] = MODEL_VERSION
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.2"
 LAST_REVIEWED = "December 22, 2026"
 REPORT_CACHE_TTL_SECONDS = 300
 REPORT_CACHE: dict[str, tuple[float, dict]] = {}
@@ -58,6 +58,8 @@ SUGGESTION_CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 LIVE_REPORT_TIMEOUT_SECONDS = 30
 LIVE_REPORT_SLOTS = threading.BoundedSemaphore(1)
+PROVIDER_PAUSE_UNTIL = 0.0
+RATE_MESSAGE = "The data provider has paused new requests. Try again in five minutes."
 MAX_QUERY_LENGTH = 100
 
 
@@ -292,21 +294,51 @@ def refresh_report(query):
     return fresh
 
 
+def live_failure_message(result):
+    """Only disclose actionable failure categories, never raw provider errors."""
+    events = result.get("requests") or []
+    codes = {e.get("http_status") for e in events}
+    errors = {e.get("error_type") for e in events} | {result.get("error_type")}
+    if result.get("rate_limited") or 429 in codes:
+        return RATE_MESSAGE
+    if errors & {"TimeoutExpired", "Timeout", "ConnectTimeout", "ReadTimeout"}:
+        return "The market data request timed out. Try again shortly."
+    if "CalledProcessError" in errors:
+        return "The report worker stopped before it could finish. Try again shortly."
+    if codes & {401, 403}:
+        return "The market data provider declined this request. Try again later."
+    if 404 in codes:
+        return "The provider could not find a quote for this listing. Check the ticker."
+    if any(c and c >= 500 for c in codes):
+        return "The market data service is temporarily unavailable."
+    if errors & {"ConnectionError", "SSLError", "DNSError", "HTTPError", "RequestsError", "CurlError"}:
+        return "Thesis could not connect to the market data provider. Try again later."
+    if "ValueError" in errors:
+        return "The provider did not return a usable quote for this ticker."
+    return "The report could not be calculated with the available market data."
+
+
 def build_live_report(symbol: str) -> dict:
     # Isolate provider calls so slow calls can be stopped instead of occupying
     # the web worker indefinitely. One child per worker also bounds memory use.
+    global PROVIDER_PAUSE_UNTIL
     from refresh_recommendations import fetch_company
+    if time.monotonic() < PROVIDER_PAUSE_UNTIL:
+        raise SearchUnavailable(RATE_MESSAGE + " Saved reports in Top Opportunities are still available.")
     if not LIVE_REPORT_SLOTS.acquire(blocking=False):
         raise SearchUnavailable("Another live report is loading. Please try again shortly, or open a saved report from Top Opportunities.")
     try:
         with tempfile.TemporaryDirectory(prefix="thesis-search-") as directory:
             result = fetch_company(symbol, LIVE_REPORT_TIMEOUT_SECONDS,
                                    Path(directory) / "report.json", 0)
-        if result.get("report"):
+        reason = live_failure_message(result)
+        if reason == RATE_MESSAGE:
+            PROVIDER_PAUSE_UNTIL = time.monotonic() + 300
+        if result.get("report") and reason != RATE_MESSAGE:
             return result["report"]
-        app.logger.warning("Live report unavailable: symbol=%s error=%s rate_limited=%s",
-                           symbol, result.get("error_type"), result.get("rate_limited", False))
-        raise SearchUnavailable("Live market data could not be loaded for this company. Please try again shortly. Saved reports in Top Opportunities are still available.")
+        app.logger.warning("Live report unavailable: symbol=%s error=%s requests=%s",
+                           symbol, result.get("error_type"), result.get("requests", []))
+        raise SearchUnavailable(reason + " Saved reports in Top Opportunities are still available.")
     finally:
         LIVE_REPORT_SLOTS.release()
 
@@ -625,8 +657,15 @@ def search():
             report = refresh_report(query)
         else:
             report = get_cached_report(query)
+        test_price = clean_number(request.args.get("test_price"))
+        stress = request.args.get("stress", default=20, type=int)
+        invalid_price = "test_price" in request.args and not (test_price and .01 <= test_price <= 10_000_000)
+        if invalid_price:
+            test_price = None
         return render_template("index.html", report=report, error=None, query=query,
-                               scenarios=scenario_matrix(report), price_steps=PRICE_CHANGES, stresses=STRESSES)
+                               scenarios=scenario_matrix(report, price=test_price), price_steps=PRICE_CHANGES,
+                               stresses=STRESSES, test_price=test_price, custom_case=CUSTOM_CASE,
+                               invalid_price=invalid_price, selected_stress=stress if stress in STRESSES else 20)
     except SearchUnavailable as exc:
         return render_template("index.html", report=None, error=str(exc), query=query), 503
     except ValueError as exc:

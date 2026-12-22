@@ -41,6 +41,7 @@ def test_static_routes():
 
 
 def test_company_report(monkeypatch):
+    monkeypatch.setattr(thesis, "saved_report", lambda *_: None)
     monkeypatch.setattr(thesis.yf, "Ticker", FakeTicker)
     monkeypatch.setattr(thesis, "build_live_report", thesis.build_report)
     thesis.REPORT_CACHE.clear()

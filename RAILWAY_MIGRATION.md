@@ -24,7 +24,7 @@ The least error-prone route is [GitHub Desktop](https://desktop.github.com/):
 6. In GitHub Desktop, review the changed files. In the summary box enter `Upload Thesis 1.3` and click **Commit to main**.
 7. Click **Publish repository**, keep **Keep this code private** checked, and publish.
 8. Open the repository on GitHub. At its top level you should see `app.py` and `Dockerfile`. Open `.github/workflows/weekly-refresh.yml` and confirm the file exists. The refresh cannot run if that folder was missed.
-9. Confirm the default branch is `main` under repository settings. The weekly schedule runs on the default branch.
+9. Confirm the default branch is `main` under repository settings. The weekday schedule runs on the default branch.
 
 If you prefer your existing repository, back it up first, then replace its application files deliberately. Check which existing services deploy from that branch before pushing. The instructions below assume the new repository.
 
@@ -101,35 +101,35 @@ Replace `YOUR-DOMAIN` below with Railway's generated hostname.
 
 There is no public listing of submitted company suggestions and no email sending. Owner sessions expire after one hour. Public submissions are limited to five per network address per hour; owner login attempts are limited to five per fifteen-minute window.
 
-## 8. Activate and test the weekly refresh
+## 8. Activate and test the weekday refresh
 
-**Hosting the website and running the weekly refresh are two separate pieces.** The supplied workflow runs on GitHub, writes validated snapshots to the repository, and pushes a commit. Railway's GitHub autodeploy then builds the new snapshot into the website.
+**Hosting the website and running the weekday refresh are two separate pieces.** The supplied workflow runs on GitHub, writes validated snapshots to the repository, and pushes a commit. Railway's GitHub autodeploy then builds the new snapshot into the website.
 
 1. Open the `ThesisRailway` repository on GitHub.
 2. Go to **Settings → Actions → General**. Enable Actions for this repository if needed. Under **Workflow permissions**, allow **Read and write permissions** if the account's policy permits it. The workflow explicitly requests `contents: write`.
 3. If branch protection blocks automation pushes, use an approved deployment branch/workflow arrangement. Do not remove unrelated protection rules blindly. A rejected push means Railway will keep the old snapshot even if the data collection itself succeeded.
-4. Open the **Actions** tab and choose **Weekly company refresh**.
+4. Open the **Actions** tab and choose **Weekday company refresh**.
 5. Click **Run workflow**, choose `main`, and click **Run workflow** again.
-6. Open the run. It installs locked dependencies, runs the tests against a disposable PostgreSQL test database, fetches the 109-company universe, validates coverage, saves diagnostics, and commits the snapshot. It does not connect to your Railway submission database.
+6. Open the run. It installs locked dependencies, runs the tests against a disposable PostgreSQL test database, fetches the 128-company universe, validates coverage, saves diagnostics, and commits the snapshot. It does not connect to your Railway submission database.
 7. Allow time for the paced provider scan. The job has a 110-minute timeout and a 90-minute collection budget; actual runtime depends on provider responses. Do not start multiple overlapping refreshes. Complete inputs are not fetched again during the retry pass.
 8. Confirm the run succeeds, including **Publish snapshot to deployment branch**. A `published` diagnostic alone is not proof that the push or Railway deployment succeeded.
-9. Confirm a new `Refresh weekly company research` commit appears on `main`.
+9. Confirm a new `Refresh weekday company research` commit appears on `main`.
 10. In Railway, confirm that commit starts a successful deployment. If it does not, check the source branch, GitHub access and autodeploy setting; you can manually deploy the latest commit after fixing them.
 11. Reopen `/data-status`. Its snapshot identifier must match the newly committed `data/recommendations.json`, and its date should have advanced. Then check the Top Opportunities page.
 
-After this test, the YAML schedule requests a refresh **every Sunday at 23:17 UTC**. GitHub schedules can be delayed, so that is a requested start time, not an exact publication deadline. The workflow must remain on the default branch. Public repositories can have schedules disabled after 60 days of inactivity; this guide uses a private repository, but you should still monitor workflow failures and account limits.
+After this test, the YAML schedule requests a refresh **Monday through Friday at 22:37 UTC**. GitHub schedules can be delayed, so that is a requested start time, not an exact publication deadline. The workflow must remain on the default branch. Monitor workflow failures and account limits.
 
 You do not need an additional Railway cron service for this design. A separate cron process writing to its own container would not update the web service's bundled files automatically.
 
 ## 9. What a successful refresh means
 
-For the 109-company universe, publication requires at least **88 reports returned** and **66 companies with both complete scores**. Peer comparisons are computed from the collected dataset before those checks. The strict investment screen is not relaxed to fill a list.
+For the 128-company universe, publication requires at least **103 reports returned** and **77 companies with both complete scores**. Peer comparisons are computed from the collected dataset before those checks. The strict investment screen is not relaxed to fill a list.
 
 The process saves reports and sanitized request diagnostics as it runs. It retries incomplete companies once after a pause, stops on an observed rate-limit response, and never merges incompatible partial attempts into a complete report. A failed validation or publication leaves the prior current snapshot intact. Historical snapshots support consistent older report links.
 
 At eight days old the app flags a snapshot as stale and `/data-status` returns HTTP 503; the rest of the site stays available. `/health` remains separate, so an upstream-data problem does not repeatedly restart an otherwise working app.
 
-Enable GitHub Actions failure notifications for your account. Check `/data-status` after weekly runs, or connect an uptime monitor to that path if you want alerts about stale data. The code supports these checks; no monitoring account or notification service has been created for you.
+Enable GitHub Actions failure notifications for your account. Check `/data-status` after weekday runs, or connect an uptime monitor to that path if you want alerts about stale data. The code supports these checks; no monitoring account or notification service has been created for you.
 
 ## 10. Manage suggested companies
 
@@ -137,7 +137,7 @@ Enable GitHub Actions failure notifications for your account. Check `/data-statu
 2. Review the New inbox and use **Reviewed**, **Shortlisted**, or **Dismissed** to keep it organized.
 3. Shortlisting does not automatically alter scores or coverage. Verify the ticker, business type and provider availability first.
 4. To add a supported company, edit `universe.json` in GitHub, adding its exact ticker inside the JSON list. Preserve commas and quotation marks and avoid duplicates.
-5. Commit the change and manually run **Weekly company refresh**. The company appears in the next successfully published snapshot if usable data is available, otherwise with an unrated explanation.
+5. Commit the change and manually run **Weekday company refresh**. The company appears in the next successfully published snapshot if usable data is available, otherwise with an unrated explanation.
 6. Keep a useful comparison sample. Removing too many peers can make a company's peer-based factors unscorable.
 
 ## 11. Fix common setup problems

@@ -2,7 +2,7 @@
 {% set valuation_end = report.valuation_period_end|default(report.annual_period_end,true) %}
 {% set sources_url = url_for('company_sources', symbol=report.symbol,
                              snapshot=report.snapshot_id|default(none), refresh='1' if report.on_demand else none) %}
-{% if report.refresh_notice %}<p class="data-warning" role="status">{{ report.refresh_notice }}</p>{% endif %}
+{% if report.refresh_notice %}<p class="data-warning" role="status">{{ report.refresh_notice }}{% if scenarios %} <a href="#stress-test">Test your own share price below.</a>{% endif %}</p>{% endif %}
 {% if report.historical %}<div class="alert" role="status">Historical snapshot · Model {{ report.model_version }} · {{ report.snapshot_at|date_label }}. <a href="{{ url_for('search',q=report.symbol) }}">Go to the latest saved report</a></div>{% endif %}
 <header class="assessment-header">
   <div>
@@ -45,6 +45,10 @@
 <section class="research-verdict {{ 'matched' if report.screen_match and not report.historical else '' }}">
   <div class="verdict-line"><h3>{{ report.decision.answer }}</h3><span>Model {{ report.model_version }} · Research only</span></div>
   <p>{{ report.decision.reason }}</p>
+  {% if report.sector_check and not report.historical %}
+  {% set broad = report.sector_check %}
+  <p><strong>Wider sector comparison</strong> · Using the broader {{ report.sector }} sector for all five peer comparisons gives a Quality score of {{ broad.quality|score_text }} and an Opportunity score of {{ broad.opportunity|score_text }}. The total of {{ broad.combined|score_text }}/200 {{ 'passes both thresholds' if broad.match else 'falls short of the screen' }}.</p>
+  {% endif %}
   {% if report.review_flags %}<div class="review-flags">{% for flag in report.review_flags %}<span>{{ flag }}</span>{% endfor %}</div>{% endif %}
 </section>
 <section class="research-take">
@@ -57,33 +61,45 @@
   </div>
 </section>
 {% if scenarios %}
-<section class="stress-panel" aria-labelledby="stress-heading">
+<section class="stress-panel" id="stress-test" aria-labelledby="stress-heading">
   <div class="stress-intro">
     <h3 id="stress-heading">Would it still pass?</h3>
-    <p>Test a lower price alongside weaker profits. The published score stays fixed.</p>
+    <p>Try a different price or weaker profits. This calculation leaves the published score unchanged.</p>
   </div>
   <div class="stress-grid">
     <div class="stress-controls">
       <label for="price-shift">Share price</label>
       <select id="price-shift">
-        {% for step in price_steps %}<option value="{{ step }}" {% if step==0 %}selected{% endif %}>{{ (report.price * (1 + step / 100))|fmt_money(report.currency) }} · {{ ('%+d%%'|format(step)) if step else 'Original' }}</option>{% endfor %}
+        {% if test_price %}<option value="{{ custom_case }}" selected>{{ test_price|fmt_money(report.currency) }} · Your price</option>{% endif %}
+        {% for step in price_steps %}<option value="{{ step }}" {% if step==0 and not test_price %}selected{% endif %}>{{ (report.price * (1 + step / 100))|fmt_money(report.currency) }} · {{ ('%+d%%'|format(step)) if step else 'Original' }}</option>{% endfor %}
       </select>
+      <details class="exact-price" {% if invalid_price or report.refresh_notice %}open{% endif %}>
+        <summary>Enter an exact share price</summary>
+        <form method="get" action="/search#stress-test" id="price-test">
+          <input type="hidden" name="q" value="{{ report.symbol }}">
+          {% if report.snapshot_id %}<input type="hidden" name="snapshot" value="{{ report.snapshot_id }}">{% elif report.on_demand %}<input type="hidden" name="refresh" value="1">{% endif %}
+          <label for="test-price">Your price ({{ report.currency }})</label>
+          <div><input type="number" inputmode="decimal" id="test-price" name="test_price" min="0.01" max="10000000" step="0.01" value="{{ '%.2f'|format(test_price) if test_price else '' }}" required>
+          <button type="submit" class="refresh-button">Calculate</button></div>
+          {% if invalid_price %}<p role="alert">Enter a price from 0.01 to 10,000,000.</p>{% endif %}
+        </form>
+      </details>
       <label for="earnings-shift">Earnings, free cash flow and EBITDA</label>
-      <select id="earnings-shift">
-        {% for step in stresses %}<option value="{{ step }}" {% if step==20 %}selected{% endif %}>{{ (step|string + '% lower') if step else 'Unchanged' }}</option>{% endfor %}
+      <select id="earnings-shift" name="stress" form="price-test">
+        {% for step in stresses %}<option value="{{ step }}" {% if step==selected_stress %}selected{% endif %}>{{ (step|string + '% lower') if step else 'Unchanged' }}</option>{% endfor %}
       </select>
     </div>
-    {% set initial = scenarios[0][20] %}
+    {% set initial = scenarios[custom_case if test_price else 0][selected_stress] %}
     <div class="stress-outcome" aria-live="polite" aria-atomic="true">
       <span>Scenario score</span>
-      <strong id="case-total">{{ initial.combined }}/200</strong>
-      <span id="case-screen">{{ 'Passes both thresholds' if initial.match else 'Below the screen' }}</span>
-      <span id="case-opportunity">Opportunity {{ initial.opportunity }}/100</span>
+      <strong id="case-total">{{ initial.combined ~ '/200' if initial else 'Unrated' }}</strong>
+      <span id="case-screen">{{ 'Enterprise value is zero or negative' if not initial else 'Passes both thresholds' if initial.match else 'Below the screen' }}</span>
+      <span id="case-opportunity">{% if initial %}Opportunity {{ initial.opportunity }}/100{% endif %}</span>
     </div>
   </div>
   <details><summary>Scenario assumptions</summary><p>Share count, debt, cash, Quality and peers stay fixed. Each operating figure falls by the chosen percentage of its original absolute amount, so losses deepen. Enterprise value must remain positive. This exercise illustrates sensitivity and does not estimate fair value.</p></details>
   <script type="application/json" id="scenario-data">{{ scenarios|tojson }}</script>
-  <noscript>Enable JavaScript to test other cases. The result shown assumes a 20% decline at the saved price.</noscript>
+  <noscript>Enable JavaScript to test other cases. The result uses the selected earnings decline. Submit an exact price to recalculate.</noscript>
 </section>
 {% endif %}
 <details class="provenance">

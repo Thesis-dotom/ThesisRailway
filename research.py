@@ -2,18 +2,22 @@
 from datetime import date
 from math import fsum
 
-from scoring import OPPORTUNITY, meets_screen, score_component, valid, score_text
+from scoring import OPPORTUNITY, meets_screen, score_component, valid, score_text, age_days
 
+CUSTOM_CASE = 1000  # UI key outside the preset range
 PRICE_CHANGES = (-80, -50, -30, -20, -10, 0, 10, 20, 30, 50)
 STRESSES = (0, 10, 20, 30, 40, 50, 75)
 
 
-def scenario(r, price_change=0, stress=0):
+def scenario(r, price_change=0, stress=0, *, price=None):
     """Reprice the same business, leaving historical Quality and peer medians fixed."""
     window = r.get("valuation")
     if not r.get("eligible_data") or not window:
         return None
-    cap = r["market_cap"] * (1 + price_change / 100)
+    if price is not None and (not valid(price) or price <= 0 or price > 10_000_000):
+        return None
+    ratio = price / r["price"] if price is not None else 1 + price_change / 100
+    cap = r["market_cap"] * ratio
     ev = cap + window["debt"] - window["cash"]
     if cap <= 0 or ev <= 0:
         return None
@@ -32,15 +36,17 @@ def scenario(r, price_change=0, stress=0):
             "match": meets_screen(r["business_quality"], combined)}
 
 
-def scenario_matrix(r):
+def scenario_matrix(r, *, price=None):
     """Only render precomputed results. The browser never reimplements scoring."""
     if not r.get("eligible_data") or not r.get("valuation") or r.get("legacy_model") or r.get("historical"):
         return None
     grid = {}
-    for change in PRICE_CHANGES:
+    steps = (*PRICE_CHANGES, CUSTOM_CASE) if price is not None else PRICE_CHANGES
+    for change in steps:
         cases = {}
         for stress in STRESSES:
-            outcome = scenario(r, change, stress)
+            outcome = (scenario(r, stress=stress, price=price) if change == CUSTOM_CASE
+                       else scenario(r, change, stress))
             cases[stress] = None if not outcome else {
                 "opportunity": score_text(outcome["opportunity"]),
                 "combined": score_text(outcome["combined"]),
@@ -71,7 +77,7 @@ def quarter_comparison(r):
     return result
 
 
-def explain(r):
+def explain(r, now=None):
     positives, risks, questions = [], [], []
     flags = []
     window = r.get("valuation") or {}
@@ -138,6 +144,14 @@ def explain(r):
         if not recent or recent[0]["period_end"] > annual_end:
             risks.append(f"Valuation uses the fiscal year ended {annual_end}. A newer complete four-quarter set was unavailable.")
             flags.append("Annual fallback")
+    if r.get("valuation_basis") == "TTM" and age_days(r.get("valuation_period_end"), now) > 120:
+        flags.insert(0, "Check for a newer quarter")
+        risks.insert(0, f"The four-quarter period ends {r['valuation_period_end']}, more than 120 days before this evaluation. Check for a newer filing before relying on the yields.")
+    comparison = r.get("sector_check")
+    if comparison and comparison["match"] != r["screen_match"]:
+        flags.insert(0, "Result depends on peer group")
+        risks.insert(0, f"Using the wider sector changes the combined score to {score_text(comparison['combined'])} and reverses the screen result.")
+        questions.insert(0, "Compare growth, customer mix and capital intensity with both peer groups before relying on the ranking.")
     if r.get("eps_conflict"):
         flags.append("EPS conflict")
         risks.append("Thesis could not verify the revised earnings per share. Check for stock splits or restatements.")

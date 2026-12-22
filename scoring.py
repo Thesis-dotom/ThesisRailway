@@ -149,6 +149,34 @@ def score_component(name, value, maximum, bounds, reference=None):
     return maximum * fraction
 
 
+def sector_comparison(report, peers, now):
+    """Recalculate only peer-based factors with the wider sector as a sensitivity check."""
+    if not report.get("eligible_data") or not peers:
+        return None
+    if not any(ref["basis"] == "industry" for ref in report["peer_reference"].values()):
+        return None
+    references = peer_reference(dict(report, industry=""), peers, now)
+    groups = {"quality": [], "opportunity": []}
+    counts = []
+    for row in report["score_evidence"]:
+        points = row["score"]
+        if row["key"] in PEER_KEYS:
+            ref = references.get(row["key"])
+            if not ref or ref["basis"] != "sector":
+                return None
+            counts.append(ref["count"])
+            points = score_component(row["factor"], row["input"], row["maximum"], [], ref)
+        if points is None:
+            return None
+        groups[row["group"]].append(points)
+    quality = math.fsum(groups["quality"])
+    opportunity = math.fsum(groups["opportunity"])
+    combined = math.fsum([quality, opportunity])
+    return {"quality": quality, "opportunity": opportunity, "combined": combined,
+            "match": meets_screen(quality, combined), "minimum_peers": min(counts),
+            "maximum_peers": max(counts)}
+
+
 def gap_text(gap):
     return 'less than 0.01' if 0 < gap < .005 else f'{gap:.2f}'
 
@@ -244,6 +272,7 @@ def evaluate(report, now=None, peers=None):
                   screen_match=screen_match, category=category,
                   rating_source='Quantitative research · model ' + MODEL_VERSION + ' · provisional weights',
                   decision={'combined': combined, 'answer': answer, 'class': 'yes' if screen_match else 'maybe', 'reason': reason})
+    report["sector_check"] = sector_comparison(report, peers, now)
     from research import explain
-    explain(report)
+    explain(report, now=now)
     return report

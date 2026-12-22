@@ -205,3 +205,59 @@ def test_recompute_inputs_before_scoring_and_guard_coverage():
             row["period_end"]=(datetime.fromisoformat(row["period_end"])-timedelta(days=50)).date().isoformat()
     with pytest.raises(ValueError,match="drop in recent financial"):
         prepare_snapshot(reports,list(reports),snapshot)
+
+
+def test_exact_price_uses_the_same_model_without_changing_published_data(tmp_path,monkeypatch):
+    import json
+    from bs4 import BeautifulSoup
+    from research import CUSTOM_CASE
+    from scoring import score_text
+    monkeypatch.setattr(rec, "DATA_DIR", tmp_path)
+    r=dated()
+    snap=publish({"ABC":r},["ABC"])
+    save(tmp_path,snap)
+    client=app.app.test_client()
+    for price in [25, 12.50, 18.37]:
+        page=client.get("/search",query_string={"q":"ABC","snapshot":snap["id"],"test_price":price,"stress":"0"})
+        doc=BeautifulSoup(page.data, "html.parser")
+        matrix=json.loads(doc.select_one("#scenario-data").string)
+        assert doc.select_one("#price-shift option[selected]")["value"]==str(CUSTOM_CASE)
+        assert doc.select_one("#earnings-shift option[selected]")["value"]=="0"
+        expected=score_text(scenario(r,stress=0,price=price)["combined"])
+        assert doc.select_one("#case-total").text==expected+"/200"
+        if price==25:
+            assert matrix["0"]==matrix[str(CUSTOM_CASE)]
+        if price==12.50:
+            assert matrix["-50"]==matrix[str(CUSTOM_CASE)]
+    for value in ["-20","not-a-price","inf","NaN","1e10"]:
+        page=client.get("/search",query_string={"q":"ABC","test_price":value})
+        assert page.status_code==200 and b"Enter a price from" in page.data
+    assert rec.load_snapshot()["reports"]["ABC"]["price"]==25
+
+
+def test_sector_comparison_matches_a_separate_calculation():
+    reports={str(i): dated(str(i)) for i in range(20)}
+    now=utcnow()
+    for i, r in enumerate(reports.values()):
+        r.update(industry="Specialty" if i < 9 else "Other", sector="Manufacturing")
+        for k in ["operating_margin_3y_pct","fcf_margin_3y_pct","earnings_yield_pct","fcf_yield_pct","ebitda_yield_pct"]:
+            r[k]=8 if i==0 else 2 if i < 9 else 16
+    original=evaluate(reports["0"],now,peers=reports)
+    wider=evaluate(dict(original,industry=""),now,peers=reports)
+    assert original["peer_reference"]["fcf_yield_pct"]["count"]==8
+    assert original["sector_check"]["minimum_peers"]==19
+    assert original["sector_check"]["combined"]==wider["decision"]["combined"]
+    assert original["sector_check"]["quality"]==wider["business_quality"]
+    assert original["sector_check"]["match"]==wider["screen_match"]
+    assert original["screen_match"] and not wider["screen_match"]
+    assert "Result depends on peer group" in original["review_flags"]
+    assert wider["sector_check"] is None
+
+
+def test_slow_quarter_warning_does_not_change_score():
+    r=dated()
+    score=r["decision"]["combined"]
+    r["valuation_period_end"]=(utcnow()-timedelta(days=125)).date().isoformat()
+    evaluate(r)
+    assert r["decision"]["combined"]==score
+    assert "Check for a newer quarter" in r["review_flags"]

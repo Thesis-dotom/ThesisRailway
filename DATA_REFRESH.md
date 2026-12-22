@@ -4,8 +4,8 @@ The workflow `.github/workflows/weekly-refresh.yml` requests a run at 22:37 UTC 
 
 Pipeline: test → collect the configured universe → compute dated peer references → score → validate coverage → write history and current snapshot atomically → commit/push → Railway deployment.
 
-- Universe: 109 manually selected U.S.-listed companies. WNS was removed after its delisting. See `universe_notes.json`.
-- At least 80% must return reports and at least 60% must have both complete scores. For 109 names this means 88 reports and 66 complete pairs.
+- Universe: 128 manually selected U.S.-listed companies. WNS was removed after its delisting. See `universe_notes.json`.
+- At least 80% must return reports and at least 60% must have both complete scores. For 128 names this means 103 reports and 77 complete pairs.
 - A complete 12-month valuation uses four aligned quarters or a fiscal year. A decline of more than 40% in coverage of financial periods ending in the last 180 days, or an older latest quote, stops publication. Missing inputs stay unscored. Known negative earnings follow explicit zero-point rules. A usable independent score remains visible.
 - Data calls are paced at 0.5 seconds between GETs and two seconds between companies. Incomplete inputs retry once after a 30-second pause. Missing peer comparisons alone do not trigger redundant downloads.
 - A per-company subprocess times out after 60 seconds. Collection has a 90-minute budget and the workflow has a 110-minute timeout.

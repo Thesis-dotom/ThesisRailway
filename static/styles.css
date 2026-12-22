@@ -1190,3 +1190,11 @@ summary { cursor:pointer; font-weight:600; }
   .research-title h1 { font-size:clamp(1.75rem,8vw,2.3rem); margin-bottom:6px; }
   .snapshot-strip { gap:9px; padding:16px; }
 }
+
+#stress-test { scroll-margin-top:145px; }
+.stress-controls .exact-price { margin:2px 0 8px; color:#1d4ed8; }
+.exact-price form { margin-top:8px; }
+.exact-price form > div { display:flex; gap:8px; margin-top:4px; }
+.exact-price input[type=number] { font:inherit; min-width:0; flex:1; padding:9px; border:1px solid #bbc9da; border-radius:10px; color:#172033; }
+.exact-price .refresh-button { width:auto; padding-inline:12px; }
+.exact-price p[role=alert] { color:#92400e; }

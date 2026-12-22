@@ -31,7 +31,8 @@ def unexpected(*args, **kwargs):
 @pytest.mark.parametrize("query,symbol", [
     ("Microsoft", "MSFT"), ("MICROSOFT", "MSFT"), ("Microsoft Corp.", "MSFT"),
     ("msft", "MSFT"), ("$MSFT", "MSFT"), ("Home Depot", "HD"),
-    ("Caterpillar", "CAT"), ("Modine", "MOD"), ("Johnson & Johnson", "JNJ"),
+    ("Apple", "AAPL"), ("Nvidia", "NVDA"), ("Google", "GOOGL"), ("Intel", "INTC"),
+    ("SentinelOne", "S"), ("Tesla", "TSLA"), ("Caterpillar", "CAT"), ("Modine", "MOD"), ("Johnson & Johnson", "JNJ"),
     ("D.R. Horton", "DHI"), ("Moog", "MOG-A"), ("mog.a", "MOG-A"),
 ])
 def test_saved_company_names_work_without_provider(monkeypatch, query, symbol):
@@ -73,6 +74,7 @@ def test_autocomplete_works_without_provider(monkeypatch, query, symbol):
                                          ("Google", "GOOGL")])
 def test_common_live_company_names_resolve_without_name_service(monkeypatch, query, symbol):
     monkeypatch.setattr(app, "provider_search", unexpected)
+    monkeypatch.setattr(app, "saved_report", lambda *_: None)
     calls = []
     def fetch(ticker):
         calls.append(ticker)
@@ -115,7 +117,7 @@ def test_failed_report_returns_actionable_error_and_releases_slot(monkeypatch):
         paths.append(output)
         return {"report": None, "error_type": "TimeoutExpired"}
     monkeypatch.setattr(refresh, "fetch_company", timeout)
-    response = app.app.test_client().get("/search?q=Apple")
+    response = app.app.test_client().get("/search?q=ZTESTX")
     assert response.status_code == 503
     assert b"Saved reports in Top Opportunities are still available" in response.data
     assert b"TimeoutExpired" not in response.data
@@ -138,7 +140,8 @@ def test_slow_live_report_does_not_block_saved_searches(monkeypatch):
         try:
             client = app.app.test_client()
             assert client.get("/search?q=Microsoft").status_code == 200
-            busy = client.get("/search?q=Nvidia")
+            assert client.get("/search?q=Nvidia").status_code == 200
+            busy = client.get("/search?q=ZTESTX")
             assert busy.status_code == 503 and b"Another live report" in busy.data
         finally:
             finish.set()
