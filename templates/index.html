@@ -29,7 +29,7 @@
         </form>
         <p id="search-status" class="small-note" role="status" hidden>Loading research. Live reports may take about 30 seconds.</p>
         <p class="small-note">
-          Search by company name or ticker. Saved reports load immediately; other companies use live data.
+          Search by name or ticker. Open a saved report instantly or request fresh data from the provider.
         </p>
         {% if error %}
           <div class="alert" role="alert">{{ error }}<p><a href="/top-opportunities">Browse saved reports</a> · <a href="/suggest-company">Suggest a company</a></p></div>
@@ -69,7 +69,7 @@
     </section>
 
     <section class="container"><div class="info-grid">
-      <article class="panel"><span class="ticker-pill">Find a company</span><h2>Start with what matters to you.</h2><p>Choose a sector, company size, and scoring priority to find research candidates in the latest weekly snapshot.</p><a class="full-report-btn" href="/discover">Find matching companies</a></article>
+      <article class="panel"><span class="ticker-pill">Find a company</span><h2>Start with what matters to you.</h2><p>Choose a sector, company size, and scoring priority to find research candidates in the latest research update.</p><a class="full-report-btn" href="/discover">Find matching companies</a></article>
       <article class="panel"><span class="ticker-pill">Suggest coverage</span><h2>Have a company in mind?</h2><p>Send us a company name. You can add a ticker or note if you want. Suggestions go to the private owner inbox for review.</p><a class="secondary-report-btn" href="/suggest-company">Suggest a company</a></article>
     </div></section>
     <section class="container">
@@ -90,66 +90,7 @@
 
       {% if report %}
         <article class="report">
-          <div class="report-top">
-            <div>
-              <span class="ticker-pill">{{ report.symbol }}</span>
-              <h2>{{ report.name }}</h2>
-              <p class="muted">{{ report.sector }} · {{ report.industry }}</p>
-            </div>
-            <div class="price-box">
-              <span>Price at data date</span>
-              <strong>{{ report.price|fmt_money(report.currency) }}</strong>
-              <small>{{ report.day_change_pct|fmt_pct }} vs. previous close</small>
-            </div>
-          </div>
-
-          <p class="data-warning">{{ report.data_warning }}</p>
-          {% if report.eps_source_at %}<p class="data-warning">Diluted EPS comes from the {{ report.eps_source_at|date_label }} download. Seven statement fields matched in all three fiscal years. <a href="/methodology#eps">How this works</a></p>{% endif %}
-          {% if report.legacy_model %}<p class="data-warning">Historical model {{ report.model_version }}. These scores use the earlier methodology and are not directly comparable with model {{ current_model }}.</p>{% endif %}
-          <p class="review-stamp">Retrieved: {{ report.retrieved_at|date_label }} · Price history through: {{ report.market_data_as_of|date_label }}<br>
-          Annual financial period: {{ report.financial_period_end or "Unavailable" }} · Cash-flow period: {{ report.cashflow_period_end or "Unavailable" }}<br>
-          Editorial review: none — automated quantitative screen.</p><p class="source-summary">Data provider: Yahoo Finance via yfinance. Filing links are verification resources; filings are not parsed by this model. <a href="{{ url_for('company_sources', symbol=report.symbol, snapshot=report.snapshot_id|default(none)) }}">Review sources for this report</a>.</p>
-
-          {% if report.rating_source %}
-            <p class="rating-source">
-              {{ report.rating_source }}
-              {% if report.top_opportunity_rank %}
-                · Ranked #{{ report.top_opportunity_rank }} on Top Opportunities
-              {% endif %}
-            </p>
-          {% endif %}
-
-
-          <div class="rating-grid">
-            <div class="rating-card">
-              <span>Business Quality Rating</span>
-              <div class="rating-number">{{ report.business_quality|score_text }}/100</div>
-              <div class="label">{{ report.business_label }}</div>
-            </div>
-            <div class="rating-card">
-              <span>Opportunity Rating</span>
-              <div class="rating-number">{{ report.opportunity|score_text }}/100</div>
-              <div class="label">{{ report.opportunity_label }}</div>
-            </div>
-          </div>
-
-          <section class="decision-card {{ report.decision.class }}">
-            <div>
-              <span class="decision-label">Meets our research screen?</span>
-              <h3>{{ report.decision.answer }}</h3>
-              <p>{{ report.decision.reason }}</p>
-            </div>
-            <div class="combined-score">
-              <span>Combined Score</span>
-              <strong>{{ report.decision.combined|score_text }}/200</strong>
-            </div>
-          </section>
-
-          <section class="quick-thesis">
-            <h3>Quick Thesis</h3>
-            <p>{{ report.thesis }}</p>
-            <div class="report-actions"><a class="full-report-btn" href="#full-report">View Full Report</a><a class="secondary-report-btn" href="{{ url_for('company_sources', symbol=report.symbol, snapshot=report.snapshot_id|default(none)) }}">View Sources</a></div>
-          </section>
+          {% include 'partials/assessment.html' %}
 
           {% if not report.legacy_model %}
           <section class="metrics-grid" aria-label="Core financial inputs">
@@ -158,9 +99,9 @@
             <div><span>Median FCF margin · 3 annual periods</span><strong>{{ report.fcf_margin_3y_pct|fmt_pct }}</strong></div>
             <div><span>Net debt / annual EBITDA</span><strong>{{ report.net_debt_to_ebitda|fmt_num }}×</strong></div>
             <div><span>Annualized revenue growth</span><strong>{{ report.revenue_cagr_pct|fmt_pct }}</strong></div>
-            <div><span>Annual earnings yield</span><strong>{{ report.earnings_yield_pct|fmt_pct }}</strong></div>
-            <div><span>Annual FCF yield</span><strong>{{ report.fcf_yield_pct|fmt_pct }}</strong></div>
-            <div><span>Annual EBITDA / EV</span><strong>{{ report.ebitda_yield_pct|fmt_pct }}</strong></div>
+            <div><span>{{ report.valuation_basis|default("FY",true) }} earnings yield</span><strong>{{ report.earnings_yield_pct|fmt_pct }}</strong></div>
+            <div><span>{{ report.valuation_basis|default('FY',true) }} FCF yield</span><strong>{{ report.fcf_yield_pct|fmt_pct }}</strong></div>
+            <div><span>{{ report.valuation_basis|default("FY",true) }} EBITDA / EV</span><strong>{{ report.ebitda_yield_pct|fmt_pct }}</strong></div>
           </section>
           {% if report.quality_missing or report.opportunity_missing %}<section class="panel"><h3>What is missing?</h3><p>Each score is assessed separately. Unknown data is left unscored; known losses follow the stated scoring rule.</p><div class="missing-grid">
           <div><h4>Quality</h4><ul>{% for item in report.quality_missing %}<li>{{ item }}</li>{% else %}<li>All required inputs available.</li>{% endfor %}</ul></div>
@@ -176,6 +117,11 @@
           <div><span>Beta</span><strong>{{ report.beta|fmt_num }}</strong></div>
           </div></details>
 
+          <section id="full-report" class="full-report">
+            <div class="full-report-header">
+              <h2>Full Thesis Report</h2>
+              <p>{{ report.full_report.overview }}</p>
+            </div>
           <div class="breakdowns">
             <div class="break-card">
               <h3>Business Quality Breakdown</h3>
@@ -230,58 +176,34 @@
           <section class="report-section"><h3>Score evidence</h3><div class="table-scroll"><table>
 <thead><tr><th>Factor</th><th>Input</th><th>Points</th><th>Comparison and rule</th></tr></thead><tbody>
 {% for e in report.score_evidence %}<tr><td>{{ e.factor }}</td><td>{{ e.input|fmt_num }}</td><td>{{ e.score|score_text if e.score is not none else "Unscored" }} / {{ e.maximum }}</td><td>
-{% if e.peer %}<details class="peer-detail"><summary>{{ e.peer.basis|title }}: {{ e.peer.group }} · {{ e.peer.count }} peers · median {{ e.peer.median|fmt_num }}%</summary><p>As of {{ e.peer.as_of|date_label }}. Peer annual periods: {{ e.peer.oldest_period[:10] }} to {{ e.peer.newest_period[:10] }}. This company is excluded from its own reference.</p><p>{{ e.peer.symbols|join(', ') }}</p></details>
+{% if e.peer %}<details class="peer-detail"><summary>{{ e.peer.basis|title }}: {{ e.peer.group }} · {{ e.peer.count }} peers · median {{ e.peer.median|fmt_num }}%</summary><p>As of {{ e.peer.as_of|date_label }}. Peer period ends {{ e.peer.oldest_period[:10] }} to {{ e.peer.newest_period[:10] }}. This company is excluded from its own reference.{% if e.peer.full_credit %}
+Full credit starts at {{ e.peer.full_credit|fmt_num }}%. The 90th percentile is {{ e.peer.p90|fmt_num }}%. {{ e.peer.ttm_count }}/{{ e.peer.count }} use four quarters, with the remainder using fiscal years.{% endif %}</p><p>{{ e.peer.symbols|join(', ') }}</p></details>
 {% elif e.note %}{{ e.note }}{% else %}<a href="/methodology">See scoring rule</a>{% endif %}</td></tr>{% endfor %}</tbody>
 </table></div><p>Growth, margins, returns and yields are percentages; net debt / EBITDA is a multiple. Component points are rounded for display; totals use the underlying precision. <a href="/methodology">Exact scoring rules and limitations</a>.</p></section>
-          {% if report.annual_periods %}<section class="report-section"><h3>Dated annual evidence</h3><p>Financial currency: {{ report.financial_currency }}. Values below are absolute amounts in that currency, except diluted EPS. Growth uses the latest three consecutive annual periods (about {{ report.quality_window_years|fmt_num }} years between endpoints). Valuation uses the latest aligned annual period and the displayed market-data date.</p><div class="table-scroll"><table class="annual-table"><thead><tr><th>Period end</th><th>Revenue</th><th>Operating income</th><th>Net income</th><th>Free cash flow</th><th>Diluted EPS</th></tr></thead><tbody>
+          {% if report.annual_periods %}<section class="report-section"><h3>Dated annual evidence</h3><p>Financial currency: {{ report.financial_currency }}. Values below are absolute amounts in that currency, except diluted EPS. Growth uses the latest three consecutive annual periods (about {{ report.quality_window_years|fmt_num }} years between endpoints). Valuation uses the 12-month period identified above.</p><div class="table-scroll"><table class="annual-table"><thead><tr><th>Period end</th><th>Revenue</th><th>Operating income</th><th>Net income</th><th>Free cash flow</th><th>Diluted EPS</th></tr></thead><tbody>
 {% for row in report.annual_periods %}<tr><td>{{ row.period_end }}</td><td>{{ row.revenue|fmt_num }}</td><td>{{ row.operating_income|fmt_num }}</td><td>{{ row.net_income|fmt_num }}</td><td>{{ row.free_cash_flow|fmt_num }}</td><td>{{ row.diluted_eps|fmt_num }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
-          <section id="full-report" class="full-report">
-            <div class="full-report-header">
-              <span class="ticker-pill">Deep Dive</span>
-              <h2>Full Thesis Report</h2>
-              <p class="muted">Financial evidence and limitations behind this screen.</p>
-            </div>
-
-            <div class="deep-grid">
-              <article>
-                <h3>Company Overview</h3>
-                <p>{{ report.full_report.overview }}</p>
-              </article>
-
-              <article>
-                <h3>Bull Case</h3>
-                <ul>
-                  {% for item in report.full_report.bull_case %}
-                    <li>{{ item }}</li>
-                  {% endfor %}
-                </ul>
-              </article>
-
-              <article>
-                <h3>Bear Case</h3>
-                <ul>
-                  {% for item in report.full_report.bear_case %}
-                    <li>{{ item }}</li>
-                  {% endfor %}
-                </ul>
-              </article>
-
-              <article>
-                <h3>What We’re Watching</h3>
-                <ul>
-                  {% for item in report.full_report.watching %}
-                    <li>{{ item }}</li>
-                  {% endfor %}
-                </ul>
-              </article>
-            </div>
+          {% if report.valuation %}
+          <section class="report-section">
+            <h3>Valuation inputs · {{ report.valuation.basis }}</h3>
+            <div class="table-scroll"><table class="annual-table">
+              <thead><tr><th>Period end</th><th>Revenue</th><th>Net income</th><th>Free cash flow</th><th>EBITDA</th></tr></thead>
+              <tbody>
+              {% if report.valuation_basis == "TTM" %}{% for row in report.quarterly_periods[:4] %}
+              <tr><td>{{ row.period_end }}</td><td>{{ row.revenue|fmt_num }}</td><td>{{ row.net_income|fmt_num }}</td><td>{{ row.free_cash_flow|fmt_num }}</td><td>{{ row.ebitda|fmt_num }}</td></tr>
+              {% endfor %}{% endif %}
+              <tr><th>12 months</th>{% for key in ['revenue','net_income','free_cash_flow','ebitda'] %}<th>{{ report.valuation[key]|fmt_num }}</th>{% endfor %}</tr>
+              </tbody>
+            </table></div>
+            <p>In {{ report.financial_currency or 'reported currency' }} at {{ report.valuation.period_end }}, debt was {{ report.valuation.debt|fmt_num }} and cash including available short-term investments was {{ report.valuation.cash|fmt_num }}. Simplified enterprise value at the quoted price is {{ report.simplified_enterprise_value|fmt_money(report.currency) }}.</p>
+          </section>
+          {% endif %}
           </section>
         </article>
       {% else %}
         <div class="empty-state">
           <h2>Start with a search.</h2>
           <p>
-            Search a company above, or use the company finder to explore the weekly research universe. Saved reports show the snapshot date; companies outside that universe require a live data request.
+            Search a company above, or use the company finder to explore the research list. Saved reports show the snapshot date; companies outside that universe require a live data request.
           </p>
         </div>
       {% endif %}
@@ -307,8 +229,8 @@
           <div class="framework-card">
             <h3>Opportunity Rating</h3>
             <ul>
-              <li>Annual earnings yield vs. peers — 35</li><li>Annual free-cash-flow yield vs. peers — 35</li>
-              <li>Annual EBITDA / enterprise value vs. peers — 30</li><li>Analyst targets and momentum are context only.</li>
+              <li>Earnings yield vs. peers — 35</li><li>Free-cash-flow yield vs. peers — 35</li>
+              <li>EBITDA / enterprise value vs. peers — 30</li><li>Analyst targets and momentum are context only.</li>
             </ul>
           </div>
         </div>
@@ -317,12 +239,12 @@
 
     <section id="about" class="container">
       <div class="section-card">
-        <h2>About This Prototype</h2>
+        <h2>About Thesis</h2>
         <p>
           Thesis is designed to make company research clearer and more structured. Ratings are analytical estimates, not guarantees or personalized recommendations.
         </p>
         <p class="disclaimer">
-          This is an educational prototype. It uses public market data through a non-official wrapper and should not be treated as financial advice.
+          Prices and financial data can be delayed or revised. Check the source dates and company filings before making an investment decision.
         </p>
       </div>
     </section>
@@ -341,6 +263,7 @@
   </footer>
 
   <script src="{{ url_for('static', filename='search.js') }}" defer></script>
+  {% if report %}<script src="{{ url_for('static', filename='report.js') }}" defer></script>{% endif %}
 
 </body>
 </html>

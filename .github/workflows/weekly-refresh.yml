@@ -1,7 +1,7 @@
-name: Weekly company refresh
+name: Weekday company refresh
 on:
   schedule:
-    - cron: '17 23 * * 0'
+    - cron: '37 22 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: write
@@ -64,10 +64,11 @@ jobs:
               with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
                   summary.write('## Thesis data refresh\n\n')
                   for key in ['state', 'fetched_count', 'raw_complete_count', 'complete_count', 'universe_count',
+                              'ttm_count', 'matched_eps_count', 'archived_eps_count', 'oldest_quote', 'newest_quote',
                               'recommendation_count', 'snapshot_id', 'finished_at', 'reason']:
                       if key in status:
                           summary.write(f"- {key}: {status[key]}\n")
-                  summary.write('\nPublication still requires the commit/push step and Render deployment.\n')
+                  summary.write('\nPublication still requires a successful push and a verified feed update.\n')
           PY
       - name: Publish snapshot to deployment branch
         run: |
@@ -75,5 +76,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/recommendations.json data/history/ data/company_directory.json
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Refresh weekly company research"
+          git commit -m "Refresh weekday company research"
           git push

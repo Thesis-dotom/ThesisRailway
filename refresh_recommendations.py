@@ -1,4 +1,4 @@
-"""Run manually or from the weekly GitHub Actions workflow."""
+"""Run manually or from the weekday GitHub Actions workflow."""
 import argparse
 import copy
 from datetime import datetime, timezone
@@ -12,6 +12,7 @@ import time
 from recommendations import DATA_DIR, load_snapshot
 from scoring import MODEL_VERSION, evaluate, age_days, score_text, utcnow
 from financials import reuse_filed_eps
+from valuation import rebuild_inputs
 
 UNIVERSE = Path(__file__).parent / "universe.json"
 
@@ -33,9 +34,11 @@ def publish(reports, universe, previous=None, now=None):
         changes = []
         if before:
             prior = previous['reports'][r['symbol']]
-            old_factors = {e['factor']: e for e in prior['score_evidence']}
+            old_factors = {e['key']: e for e in prior['score_evidence']}
+            if r.get('valuation_period_end') != prior.get('valuation_period_end'):
+                changes.append(f"Valuation period moved from {prior.get('valuation_period_end')} to {r.get('valuation_period_end')}.")
             for e in r['score_evidence']:
-                was = old_factors.get(e['factor'], {}).get('score')
+                was = old_factors.get(e['key'], {}).get('score')
                 if score_text(was) != score_text(e['score']):
                     changes.append(f"{e['factor']}: {score_text(was)} → {score_text(e['score'])} points")
         rankings.append({'symbol':r['symbol'], 'name':r['name'], 'rank':rank,
@@ -44,7 +47,11 @@ def publish(reports, universe, previous=None, now=None):
                          'industry':r['industry'], 'market_cap':r['market_cap'],
                          'category':r['category'], 'screen_match':r['screen_match'],
                          'partial':not r['eligible_data'],
-                         'why':' '.join(r['why_like'][:2]), 'risk':r['risks'][0],
+                         'why':r['thesis'], 'risk':next((x for x in r['risks'] if x not in r['thesis']), ''),
+                         'review_flags':r.get('review_flags', []),
+                         'market_data_as_of':r.get('market_data_as_of'),
+                         'valuation_basis':r.get('valuation_basis'),
+                         'valuation_period_end':r.get('valuation_period_end'),
                          'change':'New in this model' if before is None else f"Rank change: {before['rank'] - rank:+d}",
                          'reasons':changes or ['First snapshot for this model.' if before is None else 'No factor-score changes.']})
     selected = [r for r in rankings if r['screen_match']]
@@ -168,11 +175,32 @@ def prepare_snapshot(reports, universe, previous=None, now=None):
         raise ValueError("Reports must match their universe and ticker.")
     prior = (previous or {}).get('reports', {})
     for symbol, report in reports.items():
+        if 'quarterly_periods' in report:
+            if not 0 <= age_days(report.get('retrieved_at'), now) <= .25:
+                raise ValueError('Report outside the collection window.')
+            if report.get('eps_retrieved_at') and not 0 <= age_days(report['eps_retrieved_at'], now) <= .25:
+                raise ValueError('Invalid supplemental EPS retrieval date.')
+            if report.get('eps_source_at') and not 0 <= age_days(report['eps_source_at'], now) <= 90:
+                raise ValueError('Archived EPS outside the permitted window.')
+        rebuild_inputs(report, now)
         reuse_filed_eps(report, prior.get(symbol), now)
     for report in reports.values():
         evaluate(report, now=now, peers=reports)
     snapshot = publish(reports, universe, previous, now=now)
     snapshot['archived_eps_count'] = sum(bool(r.get('eps_source_at')) for r in reports.values())
+    snapshot['matched_eps_count'] = sum(bool(r.get('eps_retrieved_at')) for r in reports.values())
+    snapshot['ttm_count'] = sum(r.get('valuation_basis') == 'TTM' and r['opportunity_complete'] for r in reports.values())
+    snapshot['recent_financials_count'] = sum(bool(r['opportunity_complete'] and
+        age_days(r.get('valuation_period_end'), now) <= 180) for r in reports.values())
+    quotes = sorted((r['market_data_as_of'] for r in reports.values() if r['opportunity_complete']),
+                    key=lambda stamp: -age_days(stamp, now))
+    snapshot['oldest_quote'] = quotes[0] if quotes else None
+    snapshot['newest_quote'] = quotes[-1] if quotes else None
+    if previous and previous.get("model_version") == MODEL_VERSION:
+        if previous.get("newest_quote") and age_days(snapshot["newest_quote"], now) > age_days(previous["newest_quote"], now):
+            raise ValueError("Price dates moved backwards. Keeping prior snapshot.")
+        if snapshot["recent_financials_count"] < previous.get("recent_financials_count", 0) * .6:
+            raise ValueError("Unexpected drop in recent financial coverage. Keeping prior snapshot.")
     return snapshot
 
 
@@ -193,7 +221,10 @@ def finish_refresh(reports, universe, status, data_dir, previous=None):
         return None
     status.update(state="published", snapshot_id=snapshot["id"],
                   fetched_count=snapshot["fetched_count"], complete_count=snapshot["complete_count"],
-                  recommendation_count=len(snapshot["recommendations"]))
+                  recommendation_count=len(snapshot["recommendations"]),
+                  ttm_count=snapshot["ttm_count"], matched_eps_count=snapshot["matched_eps_count"],
+                  archived_eps_count=snapshot["archived_eps_count"],
+                  oldest_quote=snapshot["oldest_quote"], newest_quote=snapshot["newest_quote"])
     return snapshot
 
 
@@ -211,6 +242,7 @@ def main():
     if min(args.delay, args.retry_delay, args.request_delay) < 0:
         parser.error("Delays must be non-negative.")
     if args.worker:
+        os.environ["THESIS_WEEKLY_FEED"] = "off"
         if not args.output:
             parser.error("--worker requires --output")
         atomic_write(Path(args.output), worker(args.worker, args.request_delay))

@@ -1,0 +1,107 @@
+{% set basis = report.valuation_basis|default('FY',true) %}
+{% set valuation_end = report.valuation_period_end|default(report.annual_period_end,true) %}
+{% set sources_url = url_for('company_sources', symbol=report.symbol,
+                             snapshot=report.snapshot_id|default(none), refresh='1' if report.on_demand else none) %}
+{% if report.refresh_notice %}<p class="data-warning" role="status">{{ report.refresh_notice }}</p>{% endif %}
+{% if report.historical %}<div class="alert" role="status">Historical snapshot · Model {{ report.model_version }} · {{ report.snapshot_at|date_label }}. <a href="{{ url_for('search',q=report.symbol) }}">Go to the latest saved report</a></div>{% endif %}
+<header class="assessment-header">
+  <div>
+    <div class="company-meta"><span class="ticker-pill">{{ report.symbol }}</span>{{ report.sector }} · {{ report.industry }}</div>
+    <h2>{{ report.name }}</h2>
+  </div>
+  <div class="quote-amount">
+    <strong>{{ report.price|fmt_money(report.currency) }}</strong>
+    {% if report.day_change_pct is number %}<small>{{ report.day_change_pct|fmt_pct }} vs. previous close</small>{% endif %}
+  </div>
+</header>
+<div class="data-dates">
+  <div><span>Price as of</span><strong>{{ report.market_data_as_of|date_label }}</strong></div>
+  <div><span>{{ 'Four quarters through' if basis == 'TTM' else 'Fiscal year ended' }}</span><strong>{{ valuation_end or 'Unavailable' }}</strong></div>
+  <div><span>{{ 'Provider check' if report.on_demand else 'Saved research' }}</span><strong>{{ (report.snapshot_at or report.retrieved_at)|date_label }}</strong></div>
+  <form class="refresh-form" action="/search" method="get">
+    <input type="hidden" name="q" value="{{ report.symbol }}"><input type="hidden" name="refresh" value="1">
+    <button class="refresh-button" type="submit">Refresh report</button>
+  </form>
+</div>
+{% if report.on_demand %}
+<p class="refresh-note">On-demand data may be delayed. Results are cached for five minutes and leave the rankings unchanged.
+  {% if report.peer_snapshot_at %}Peer data from {{ report.peer_snapshot_at|date_label }}.{% endif %}
+  {% if report.saved_id %}<a href="{{ url_for('search',q=report.symbol,snapshot=report.saved_id) }}">Saved report{% if report.saved_total is number and report.saved_model == report.model_version %} · {{ report.saved_total|score_text }}/200{% endif %}</a>{% endif %}</p>
+{% endif %}
+{% if report.eps_source_at %}<p class="refresh-note">Archived diluted EPS from {{ report.eps_source_at|date_label }}. Seven statement amounts matched across all three years. <a href="/methodology#eps">Matching rules</a></p>{% endif %}
+<section class="score-band" aria-label="Research scores">
+  {% for label,value,maximum,caption in [
+    ('Business Quality Rating',report.business_quality,100,'Three fiscal years'),
+    ('Opportunity Rating',report.opportunity,100,'Four quarters vs. peers' if basis=='TTM' else 'Fiscal year vs. peers'),
+    ('Combined Score',report.decision.combined,200,'Research threshold · 150')] %}
+    <div class="score-block">
+      <span>{{ label }}</span>
+      <div class="score-value">{{ value|score_text }}<small>/{{ maximum }}</small></div>
+      <div class="score-track"><div style="width:{{ ((value or 0)/maximum*100)|round(2) }}%"></div></div>
+      <small>{{ caption if value is number else 'Insufficient evidence' }}</small>
+    </div>
+  {% endfor %}
+</section>
+<section class="research-verdict {{ 'matched' if report.screen_match and not report.historical else '' }}">
+  <div class="verdict-line"><h3>{{ report.decision.answer }}</h3><span>Model {{ report.model_version }} · Research only</span></div>
+  <p>{{ report.decision.reason }}</p>
+  {% if report.review_flags %}<div class="review-flags">{% for flag in report.review_flags %}<span>{{ flag }}</span>{% endfor %}</div>{% endif %}
+</section>
+<section class="research-take">
+  <h3>What drives this score</h3>
+  <p>{{ report.thesis }}</p>
+  <div class="report-actions">
+    <a href="#full-report">View Full Report ↓</a>
+    <a href="{{ sources_url }}">View Sources</a>
+    <a href="/methodology">Scoring rules</a>
+  </div>
+</section>
+{% if scenarios %}
+<section class="stress-panel" aria-labelledby="stress-heading">
+  <div class="stress-intro">
+    <h3 id="stress-heading">Would it still pass?</h3>
+    <p>Test a lower price alongside weaker profits. The published score stays fixed.</p>
+  </div>
+  <div class="stress-grid">
+    <div class="stress-controls">
+      <label for="price-shift">Share price</label>
+      <select id="price-shift">
+        {% for step in price_steps %}<option value="{{ step }}" {% if step==0 %}selected{% endif %}>{{ (report.price * (1 + step / 100))|fmt_money(report.currency) }} · {{ ('%+d%%'|format(step)) if step else 'Original' }}</option>{% endfor %}
+      </select>
+      <label for="earnings-shift">Earnings, free cash flow and EBITDA</label>
+      <select id="earnings-shift">
+        {% for step in stresses %}<option value="{{ step }}" {% if step==20 %}selected{% endif %}>{{ (step|string + '% lower') if step else 'Unchanged' }}</option>{% endfor %}
+      </select>
+    </div>
+    {% set initial = scenarios[0][20] %}
+    <div class="stress-outcome" aria-live="polite" aria-atomic="true">
+      <span>Scenario score</span>
+      <strong id="case-total">{{ initial.combined }}/200</strong>
+      <span id="case-screen">{{ 'Passes both thresholds' if initial.match else 'Below the screen' }}</span>
+      <span id="case-opportunity">Opportunity {{ initial.opportunity }}/100</span>
+    </div>
+  </div>
+  <details><summary>Scenario assumptions</summary><p>Share count, debt, cash, Quality and peers stay fixed. Each operating figure falls by the chosen percentage of its original absolute amount, so losses deepen. Enterprise value must remain positive. This exercise illustrates sensitivity and does not estimate fair value.</p></details>
+  <script type="application/json" id="scenario-data">{{ scenarios|tojson }}</script>
+  <noscript>Enable JavaScript to test other cases. The result shown assumes a 20% decline at the saved price.</noscript>
+</section>
+{% endif %}
+<details class="provenance">
+  <summary>Data sources and timing</summary>
+  <p>Yahoo Finance via yfinance · Retrieved {{ report.retrieved_at|date_label }}. Estimates may be delayed or revised. Verify important figures against <a href="{{ sources_url }}">company filings</a>.</p>
+  {% if report.eps_retrieved_at %}<p>Thesis retrieved annual diluted EPS and share counts separately on {{ report.eps_retrieved_at|date_label }} and checked them against income, revenue and fiscal dates.</p>{% endif %}
+  <p>Annual Quality inputs through {{ report.annual_period_end or 'an unavailable date' }}.
+  {% if basis == 'TTM' %}Valuation uses the latest four aligned quarters and their most recent balance sheet.
+  {% else %}Valuation uses the latest aligned fiscal year because a newer complete set of four quarters was unavailable.{% endif %}
+  This report is automated. No editorial review has been recorded.</p>
+</details>
+{% if report.quarter_comparison %}
+<section class="report-section">
+  <h3>Latest quarter vs. a year earlier</h3>
+  <div class="table-scroll"><table><thead><tr><th>Measure</th><th>{{ report.quarter_comparison[0].new_date }}</th><th>{{ report.quarter_comparison[0].old_date }}</th><th>Change</th></tr></thead>
+  <tbody>{% for item in report.quarter_comparison %}
+  <tr><td>{{ item.label }}</td><td>{{ item.new|fmt_money(report.financial_currency) }}</td><td>{{ item.old|fmt_money(report.financial_currency) }}</td><td>{{ item.change|fmt_pct if item.change is number else '—' }}</td></tr>
+  {% endfor %}</tbody></table></div>
+  <p class="muted">A dash indicates a loss or a nonpositive starting amount. Quarterly changes give context and earn no extra points.</p>
+</section>
+{% endif %}

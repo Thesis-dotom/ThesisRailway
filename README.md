@@ -1,17 +1,26 @@
-# Thesis 1.3
+# Thesis 1.5.0
 
-A Flask company-research website with independent Quality and Opportunity scores, transparent annual evidence, a weekly saved research universe, a preference-based company finder, and private company suggestions.
+A Flask company-research website with independent Quality and Opportunity scores, transparent annual evidence, a weekday saved research universe, a preference-based company finder, and private company suggestions.
 
-**Start here:** open `PREVIEW.html` to inspect the saved-data preview. Follow `RAILWAY_MIGRATION.md` for the full upload walkthrough. The website itself is the whole source folder, not the preview file.
+Run the Flask app to view current data. The existing static preview is an older, offline example. Follow `RAILWAY_MIGRATION.md` for the full upload walkthrough. The website itself is the whole source folder, not the preview file.
+
+## Evaluations in 1.5
+
+- Annual Quality still uses three aligned years. Opportunity uses four consecutive quarters when newer and complete, with the most recent cash and debt balances. The fiscal-year fallback is labeled. See `valuation.py`.
+- For valuation yields only, full credit starts at the higher of twice the peer median or the peer 90th percentile. Quality ≥60 and combined ≥150 remain the unrounded thresholds. A 20% stress case and company-specific flags are separate from scoring.
+- `/search?q=MSFT&refresh=1` checks a single company. The five-minute cache and 30-second timeout bound provider requests. Saved and date-pinned ranking links never overwrite their snapshot. The peer universe remains the most recent usable publication.
+- `eps_data.py` checks missing annual EPS using a separate dated provider series. The identifiers are documented in [yfinance issue 3083](https://github.com/ranaroussi/yfinance/issues/3083) and [the field mapping](https://github.com/ranaroussi/yfinance/pull/3086). Test them after changing provider versions. An unavailable series can use a matched, dated archive for 90 days. A conflicting series cannot silently fall back to the archive.
+- The publishing job is scheduled for 22:37 UTC Monday through Friday. Check `/data-status` for the collection ID, quote range, four-quarter coverage, verified and archived EPS counts. Research older than five days is marked historical. A schedule does not guarantee delivery.
+- Inputs and outputs are provisional research data. Neither a passing test nor a screen match establishes investment performance.
 
 ## What changed
 
-- Model 3.0 uses aligned annual financials and smooth scores. Earnings growth appears once; analyst targets and momentum are context only.
+- Model 3.2 uses annual Quality and aligned trailing valuation. Earnings growth appears once; analyst targets and momentum are context only.
 - Dated industry/sector references require at least eight other comparable observations, with the group and tickers shown.
 - The 109-company sample exposes all usable reports, strict screen matches, a Quality watchlist, partial scores and unrated reasons.
 - `/discover` filters research candidates by sector, size, priority and minimum Quality.
 - `/suggest-company` saves visitor requests privately. Only a company name is required; the ticker and expandable note are optional. `/admin/login` opens the owner review inbox; PostgreSQL is required in production.
-- A weekly GitHub Actions job collects data, checks coverage, retains the last good snapshot on failure, and commits a successful snapshot for Railway autodeploy.
+- A weekday GitHub Actions job collects data, checks coverage, retains the last good snapshot on failure, and commits a successful snapshot for Railway autodeploy.
 
 Weights, peer selection and thresholds are provisional. This is research software, not a backtested return forecast. See `/methodology` and `validation/MODEL_COMPARISON.md`.
 
@@ -44,12 +53,12 @@ A manual refresh makes external provider requests and may take substantial time.
 
 For PostgreSQL integration tests, set `DATABASE_TEST_URL` to a **disposable database named `thesis_test`**. The tests reset its tables. Never point that variable at a real inbox. The supplied GitHub Actions workflow creates and tests a temporary PostgreSQL service automatically.
 
-Company search uses the bundled SEC name/ticker directory before contacting Yahoo. The weekly workflow refreshes this directory with `python refresh_company_directory.py`; a failed or incomplete directory download preserves the prior file. Directory entries only identify companies and do not add them to the scored research universe. Reports outside the saved universe still depend on Yahoo availability. Live report collection stops after 30 seconds, with one live collection per web worker to bound memory use. Node.js is needed only for the JavaScript regression tests, not for hosting.
+Company search uses the bundled SEC name/ticker directory before contacting Yahoo. The weekday workflow refreshes this directory with `python refresh_company_directory.py`; a failed or incomplete directory download preserves the prior file. Directory entries only identify companies and do not add them to the scored research universe. Reports outside the saved universe still depend on Yahoo availability. Live report collection stops after 30 seconds, with one live collection per web worker to bound memory use. Node.js is needed only for the JavaScript regression tests, not for hosting.
 
 ## Files
 
 - `app.py`, `templates/`, `static/`: public website and live report requests.
-- `financials.py`, `scoring.py`: dated annual metrics and model 3 rules.
+- `financials.py`, `scoring.py`: dated annual metrics and model 3.2 rules.
 - `recommendations.py`, `refresh_recommendations.py`, `universe.json`: snapshot serving and refresh pipeline.
 - `submissions.py`: private persisted inbox, owner access, validation and rate limits.
 - `data/recommendations.json`, `data/history/`: public saved research data; never visitor submissions.

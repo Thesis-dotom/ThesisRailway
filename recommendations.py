@@ -3,7 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
-from scoring import MODEL_VERSION, age_days
+from scoring import MODEL_VERSION, age_days, MAX_QUOTE_DAYS
 from company_lookup import resolve_company
 
 DATA_DIR = Path(os.getenv('THESIS_DATA_DIR', Path(__file__).parent / 'data'))
@@ -19,15 +19,17 @@ def load_snapshot(version=None):
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or (version is None and data.get('model_version') not in {'3.0', MODEL_VERSION}):
+    if not isinstance(data, dict) or (version is None and data.get('model_version') not in {'3.0', '3.1', MODEL_VERSION}):
         return None
-    if data.get('model_version') not in {'2.0', '3.0', MODEL_VERSION}:
+    if data.get('model_version') not in {'2.0', '3.0', '3.1', MODEL_VERSION}:
         return None
     return data
 
 
 def is_stale(snapshot):
-    return not -1 <= age_days(snapshot.get('generated_at')) <= 8
+    return (not 0 <= age_days(snapshot.get('generated_at')) <= MAX_QUOTE_DAYS or
+            bool(snapshot.get('oldest_quote') and
+                 not 0 <= age_days(snapshot['oldest_quote']) <= MAX_QUOTE_DAYS))
 
 
 def saved_report(query, version=None):
@@ -40,10 +42,12 @@ def saved_report(query, version=None):
         report = copy.deepcopy(report)
         report['snapshot_id'] = snapshot['id']
         report['legacy_model'] = snapshot['model_version'] != MODEL_VERSION
-        if is_stale(snapshot):
+        report['snapshot_at'] = snapshot['generated_at']
+        report['historical'] = is_stale(snapshot) or report['legacy_model']
+        if report['historical']:
             report['decision'] = {'answer':'Historical snapshot','class':'maybe',
                                   'combined':report['decision'].get('combined'),
-                                  'reason':'Refresh is overdue. These figures describe the saved data date.'}
+                                  'reason':'These scores describe the saved data and model on the date shown.'}
         return report
 
 

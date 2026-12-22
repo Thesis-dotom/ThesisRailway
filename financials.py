@@ -1,4 +1,4 @@
-"""Dated annual inputs. No provider quarterly/TTM ratios enter model 3.1."""
+"""Map dated statements and compute the annual Quality inputs."""
 import math
 import statistics
 import pandas as pd
@@ -38,7 +38,7 @@ def complete_median(values, count=3):
     return statistics.median(values) if len(values) == count and all(v is not None for v in values) else None
 
 
-def extract_annual(income, cashflow, balance, market_cap, quote_currency, financial_currency):
+def statement_rows(income, cashflow, balance):
     incomes, cashflows, balances = map(annual_rows, (income, cashflow, balance))
     dates = sorted(set(incomes) & set(cashflows) & set(balances), reverse=True)
     rows = []
@@ -75,6 +75,16 @@ def extract_annual(income, cashflow, balance, market_cap, quote_currency, financ
                      "equity": equity, "capital": debt + equity if debt is not None and equity is not None else None,
                      "operating_margin_pct": divide(ebit, revenue, 100),
                      "fcf_margin_pct": divide(fcf, revenue, 100)})
+    return rows
+
+
+def extract_annual(income, cashflow, balance, market_cap, quote_currency, financial_currency):
+    rows = statement_rows(income, cashflow, balance)
+    return annual_metrics(rows, market_cap, quote_currency, financial_currency)
+
+
+def annual_metrics(rows, market_cap, quote_currency, financial_currency):
+    dates = [row["period_end"] for row in rows]
     metrics = {key: None for key in ["operating_return_pct", "operating_margin_3y_pct",
               "fcf_margin_3y_pct", "fcf_positive_years_pct", "net_debt_to_ebitda",
               "revenue_cagr_pct", "eps_cagr_pct", "earnings_yield_pct", "fcf_yield_pct", "ebitda_yield_pct"]}
@@ -136,12 +146,12 @@ def _eps_metrics(result, window, years):
 
 def reuse_filed_eps(report, prior, now):
     """Recover a complete EPS series only when the same three statements match."""
-    if not prior or report.get("eps_growth_state") != "missing" or not report.get("quality_window_years"):
+    if not prior or report.get("eps_conflict") or report.get("eps_growth_state") != "missing" or not report.get("quality_window_years"):
         return False
     if any(not report.get(k) or report[k] != prior.get(k)
            for k in ("symbol", "name", "exchange", "financial_currency")):
         return False
-    observed = prior.get("eps_source_at") or prior.get("retrieved_at")
+    observed = prior.get("eps_source_at") or prior.get("eps_retrieved_at") or prior.get("retrieved_at")
     if not 0 <= age_days(observed, now) <= 90:
         return False
     current = (report.get("annual_periods") or [])[:3]

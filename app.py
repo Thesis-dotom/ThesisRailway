@@ -18,7 +18,12 @@ from flask import Flask, render_template, request, jsonify
 from scoring import evaluate, utcnow, QUALITY, OPPORTUNITY, MODEL_VERSION, score_text, score_component
 from recommendations import load_snapshot, saved_report, page_data, is_stale
 from company_lookup import company_catalog, matching_companies, resolve_company
-from financials import extract_annual
+from financials import extract_annual, reuse_filed_eps
+from market_inputs import quote_time, quarterly_rows
+from eps_data import verify_eps, needs_eps, request_eps
+from research import scenario_matrix, PRICE_CHANGES, STRESSES
+from scoring import current_quote, age_days
+from valuation import rebuild_inputs
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash
 from submissions import bp as submissions_bp
@@ -44,8 +49,8 @@ app.register_blueprint(submissions_bp)
 app.add_template_filter(score_text, "score_text")
 app.jinja_env.globals["current_model"] = MODEL_VERSION
 
-APP_VERSION = "1.4.0"
-LAST_REVIEWED = "December 16, 2026"
+APP_VERSION = "1.5.0"
+LAST_REVIEWED = "December 22, 2026"
 REPORT_CACHE_TTL_SECONDS = 300
 REPORT_CACHE: dict[str, tuple[float, dict]] = {}
 SUGGESTION_CACHE: dict[str, tuple[float, list[dict]]] = {}
@@ -206,7 +211,7 @@ def build_source_links(symbol: str, name: str, website: str | None = None) -> li
             "label": "Yahoo Finance company page",
             "url": f"https://finance.yahoo.com/quote/{symbol}",
             "type": "Market data",
-            "covers": "Price, market capitalization, valuation ratios, growth, margins, analyst targets, and historical market data used by the current prototype.",
+            "covers": "Market prices, annual and quarterly statements, company details and analyst estimates.",
         },
         {
             "label": "SEC EDGAR company filings",
@@ -224,7 +229,7 @@ def build_source_links(symbol: str, name: str, website: str | None = None) -> li
             "label": "Thesis methodology",
             "url": "/methodology",
             "type": "Calculation reference",
-            "covers": "How Thesis converts financial and market inputs into Business Quality, Opportunity, and Would We Invest? outputs.",
+            "covers": "How Thesis converts financial and market inputs into Business Quality, Opportunity, and research screen results.",
         },
     ]
     if website:
@@ -246,16 +251,45 @@ def get_cached_report(query: str) -> dict:
     snapshot_report = saved_report(key)
     if snapshot_report:
         return snapshot_report
+    return live_or_cached(key)
+
+
+def live_or_cached(key):
     now = time.time()
     cached = REPORT_CACHE.get(key)
     if cached and now - cached[0] < REPORT_CACHE_TTL_SECONDS:
         return cached[1]
 
     report = build_live_report(key)
+    report["on_demand"] = True
     if len(REPORT_CACHE) >= 128:
         REPORT_CACHE.pop(next(iter(REPORT_CACHE)))
     REPORT_CACHE[key] = (time.time(), report)
     return report
+
+
+def refresh_report(query):
+    """Compare a current provider request with the saved report without rewriting it."""
+    symbol, _ = lookup_symbol(query)
+    saved = saved_report(symbol)
+    try:
+        fresh = live_or_cached(symbol)
+        now = utcnow()
+        if not current_quote(fresh, now):
+            raise SearchUnavailable("The provider returned no recent, dated quote.")
+        if saved and age_days(fresh["market_data_as_of"], now) > age_days(saved.get("market_data_as_of"), now):
+            raise SearchUnavailable("The provider returned an older price.")
+        if saved and saved.get("opportunity_complete") and not fresh.get("valuation"):
+            raise SearchUnavailable("The provider returned incomplete financial statements.")
+    except (SearchUnavailable, ValueError) as exc:
+        if not saved:
+            raise
+        saved["refresh_notice"] = str(exc) + " Showing the last saved report."
+        return saved
+    if saved:
+        return dict(fresh, saved_id=saved["snapshot_id"], saved_total=saved["decision"].get("combined"),
+                    saved_date=saved.get("market_data_as_of"), saved_model=saved.get("model_version"))
+    return fresh
 
 
 def build_live_report(symbol: str) -> dict:
@@ -313,7 +347,9 @@ def build_report(query: str) -> dict:
 
     price = clean_number(info.get("regularMarketPrice"))
     if price is None and history is not None and not history.empty:
-        price = clean_number(history["Close"].dropna().iloc[-1])
+        closes = history["Close"].dropna()
+        if not closes.empty:
+            price = clean_number(closes.iloc[-1])
 
     previous_close = clean_number(info.get("previousClose"))
     day_change_pct = pct(growth_rate(price, previous_close)) if price is not None and previous_close else None
@@ -360,15 +396,15 @@ def build_report(query: str) -> dict:
             return pd.Timestamp(frame.columns[0]).isoformat() if not frame.empty else None
         except (ValueError, TypeError):
             return None
-    market_date = None
+    market_date = quote_time(info, history, utcnow())
     momentum = None
     if history is not None and not history.empty:
         closes = history["Close"].dropna()
-        if isinstance(history.index, pd.DatetimeIndex):
-            market_date = history.index[-1].isoformat()
         if len(closes) >= 127:
             momentum = pct(growth_rate(float(closes.iloc[-1]), float(closes.iloc[-127])))
+    quarters = quarterly_rows(ticker)
     report = {
+        "quarterly_periods": quarters,
         "symbol": symbol,
         "name": name,
         "sector": sector,
@@ -409,7 +445,16 @@ def build_report(query: str) -> dict:
     report.update(extract_annual(financials, cashflow, balance, market_cap,
                                  info.get("currency"), info.get("financialCurrency")))
     snapshot = load_snapshot()
-    peers = snapshot["reports"] if snapshot and not is_stale(snapshot) else None
+    prior = snapshot["reports"].get(symbol) if snapshot else None
+    if needs_eps(report):
+        verify_eps(report, request_eps(ticker, symbol), utcnow(), prior)
+    report["retrieved_at"] = utcnow().isoformat()
+    rebuild_inputs(report, utcnow())
+    reuse_filed_eps(report, prior, utcnow())
+    peers = snapshot["reports"] if snapshot and snapshot.get("model_version") == MODEL_VERSION and not is_stale(snapshot) else None
+    if peers:
+        report["peer_snapshot_at"] = snapshot["generated_at"]
+        report["peer_snapshot_id"] = snapshot["id"]
     return evaluate(report, peers=peers)
 
 
@@ -513,6 +558,10 @@ def data_status():
     return jsonify({"status": "stale" if stale else "ready", "version": APP_VERSION,
                     "snapshot_id": snapshot["id"], "generated_at": snapshot["generated_at"],
                     "archived_eps_count": snapshot.get("archived_eps_count", 0),
+                    "matched_eps_count": snapshot.get("matched_eps_count", 0),
+                    "ttm_count": snapshot.get("ttm_count", 0),
+                    "oldest_quote": snapshot.get("oldest_quote"),
+                    "newest_quote": snapshot.get("newest_quote"),
                     "universe_count": snapshot["universe_count"],
                     "fetched_count": snapshot["fetched_count"],
                     "complete_count": snapshot["complete_count"],
@@ -528,7 +577,12 @@ def data_status():
 def company_sources(symbol):
     try:
         version = request.args.get("snapshot")
-        report = saved_report(symbol.upper(), version) if version else get_cached_report(symbol.upper())
+        if version:
+            report = saved_report(symbol.upper(), version)
+        elif request.args.get("refresh") == "1":
+            report = refresh_report(symbol.upper())
+        else:
+            report = get_cached_report(symbol.upper())
         if not report:
             return "Report snapshot unavailable. Open /top-opportunities to restart.", 410
         return render_template("sources.html", report=report)
@@ -567,9 +621,12 @@ def search():
             report = saved_report(resolve_known_company(query, version) or query, version)
             if not report:
                 return "Report snapshot unavailable. Open /top-opportunities to restart.", 410
+        elif request.args.get("refresh") == "1":
+            report = refresh_report(query)
         else:
             report = get_cached_report(query)
-        return render_template("index.html", report=report, error=None, query=query)
+        return render_template("index.html", report=report, error=None, query=query,
+                               scenarios=scenario_matrix(report), price_steps=PRICE_CHANGES, stresses=STRESSES)
     except SearchUnavailable as exc:
         return render_template("index.html", report=None, error=str(exc), query=query), 503
     except ValueError as exc:
