@@ -1,0 +1,53 @@
+name: Collect dated model 3.2 inputs
+on:
+  push:
+    branches: [check-thesis-32]
+    paths: ['.github/workflows/collect-32.yml']
+permissions:
+  contents: write
+concurrency:
+  group: weekly-recommendations
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.lock
+      - name: Collect once with existing pacing and stop on a provider rate limit
+        run: |
+          python -u - <<'PY'
+          import json, time
+          from pathlib import Path
+          from scoring import utcnow
+          from refresh_recommendations import fetch_company, atomic_write, UNIVERSE
+          universe = json.loads(UNIVERSE.read_text())
+          reports = {}
+          for symbol in universe:
+              started = time.monotonic()
+              result = fetch_company(symbol, 60, Path('worker.json'), 0.5)
+              if result.get('rate_limited'):
+                  raise SystemExit('Rate limit. Stop without publishing.')
+              r = result.get('report')
+              if r:
+                  for k in ['peer_reference','quality_missing','opportunity_missing','score_evidence','full_report','why_like','risks','thesis','decision','business_breakdown','opportunity_breakdown','screen_match','category','business_quality','opportunity','rating_source']:
+                      r.pop(k,None)
+                  reports[symbol] = r
+                  print(symbol, r['market_data_as_of'], r['annual_period_end'], 'quarter rows',len(r['quarterly_periods']), 'EPS',r['eps_growth_state'], 'seconds', round(time.monotonic()-started,1))
+              else:
+                  print(symbol, result.get('error_type'))
+              time.sleep(2)
+          if len(reports) < .8 * len(universe):
+              raise SystemExit('Insufficient coverage')
+          atomic_write(Path('validation/inputs-32.json'), {'universe': universe, 'reports':reports, 'generated_at':utcnow().isoformat()})
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- validation/inputs-32.json
+          git commit -m "Capture dated market and financial inputs for release validation"
+          git push origin HEAD:check-thesis-32

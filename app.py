@@ -18,7 +18,8 @@ from flask import Flask, render_template, request, jsonify
 from scoring import evaluate, utcnow, QUALITY, OPPORTUNITY, MODEL_VERSION, score_text, score_component
 from recommendations import load_snapshot, saved_report, page_data, is_stale
 from company_lookup import company_catalog, matching_companies, resolve_company
-from financials import extract_annual
+from financials import extract_annual, reuse_filed_eps
+from market_inputs import quote_time, quarterly_rows
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash
 from submissions import bp as submissions_bp
@@ -313,7 +314,9 @@ def build_report(query: str) -> dict:
 
     price = clean_number(info.get("regularMarketPrice"))
     if price is None and history is not None and not history.empty:
-        price = clean_number(history["Close"].dropna().iloc[-1])
+        closes = history["Close"].dropna()
+        if not closes.empty:
+            price = clean_number(closes.iloc[-1])
 
     previous_close = clean_number(info.get("previousClose"))
     day_change_pct = pct(growth_rate(price, previous_close)) if price is not None and previous_close else None
@@ -360,15 +363,15 @@ def build_report(query: str) -> dict:
             return pd.Timestamp(frame.columns[0]).isoformat() if not frame.empty else None
         except (ValueError, TypeError):
             return None
-    market_date = None
+    market_date = quote_time(info, history, utcnow())
     momentum = None
     if history is not None and not history.empty:
         closes = history["Close"].dropna()
-        if isinstance(history.index, pd.DatetimeIndex):
-            market_date = history.index[-1].isoformat()
         if len(closes) >= 127:
             momentum = pct(growth_rate(float(closes.iloc[-1]), float(closes.iloc[-127])))
+    quarters = quarterly_rows(ticker)
     report = {
+        "quarterly_periods": quarters,
         "symbol": symbol,
         "name": name,
         "sector": sector,
@@ -409,6 +412,8 @@ def build_report(query: str) -> dict:
     report.update(extract_annual(financials, cashflow, balance, market_cap,
                                  info.get("currency"), info.get("financialCurrency")))
     snapshot = load_snapshot()
+    if snapshot:
+        reuse_filed_eps(report, snapshot["reports"].get(symbol), utcnow())
     peers = snapshot["reports"] if snapshot and not is_stale(snapshot) else None
     return evaluate(report, peers=peers)
 
