@@ -1,0 +1,60 @@
+name: Verify annual earnings inputs
+on:
+  push:
+    branches: [validate-thesis-eps]
+    paths: ['.github/workflows/validate-eps.yml', 'eps_data.py']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.lock
+      - name: Verify dates, currencies, earnings and diluted shares
+        run: |
+          python -u - <<'PY'
+          import json, time
+          from pathlib import Path
+          import yfinance as yf
+          from eps_data import request_eps, fill_eps
+          from provider_diagnostics import ProviderDiagnostics
+          from refresh_recommendations import atomic_write
+          from scoring import utcnow
+          old = json.loads(Path('data/recommendations.json').read_text())['reports']
+          results = {}
+          matched = identical = 0
+          with ProviderDiagnostics(0) as monitor:
+              for symbol, r in old.items():
+                  s = request_eps(yf.Ticker(symbol), symbol)
+                  if monitor.rate_limited:
+                      raise SystemExit('Rate limit. Stop without publishing.')
+                  results[symbol] = s
+                  saved = [row['diluted_eps'] for row in r['annual_periods'][:3]]
+                  for row in r['annual_periods'][:3]:
+                      row.update(diluted_eps=None, diluted_shares=None)
+                  r.update(eps_growth_state='missing', eps_cagr_pct=None)
+                  ok = fill_eps(r, s, utcnow())
+                  matched += ok
+                  identical += ok and saved == [row['diluted_eps'] for row in r['annual_periods'][:3]]
+                  if len(results) <= 3:
+                      print(symbol, ok, str(s)[:440])
+                  if len(results)==4 and not matched:
+                      print('Stop for schema review',monitor.requests[-3:])
+                      break
+                  time.sleep(4)
+          print('Results',len(results),'Matched', matched, 'Same as previous series',identical)
+          if matched < 60:
+              raise SystemExit('Inspect provider schema')
+          atomic_write(Path('validation/eps-32.json'),results)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- validation/eps-32.json
+          git commit -m "Verify fiscal income and EPS series for the research universe"
+          git push origin HEAD:validate-thesis-eps
